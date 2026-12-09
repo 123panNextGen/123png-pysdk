@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Python SDK tooling
+.venv/
+.ruff_cache/
+.ty/
+.pytest_cache/
+dist/

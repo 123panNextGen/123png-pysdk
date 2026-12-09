@@ -1,0 +1,189 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from png123 import APIError, AsyncClient, NotModifiedError
+
+from .conftest import (
+    FILE_ID,
+    KEY_ID,
+    UPLOAD_ID,
+    api_key_payload,
+    auth_payload,
+    file_payload,
+    json_response,
+    upload_payload,
+    user_payload,
+)
+
+
+def async_client(handler: Any, **kwargs: Any) -> AsyncClient:
+    return AsyncClient(
+        "https://api.test",
+        token=kwargs.pop("token", "pnk_test"),
+        transport=httpx.MockTransport(handler),
+        **kwargs,
+    )
+
+
+async def test_async_health_and_auth() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == "/healthz":
+            return json_response(request, payload={"status": "ok", "version": "1"})
+        if request.url.path == "/api/v1/me":
+            return json_response(request, payload=user_payload())
+        return json_response(request, status=404)
+
+    async with async_client(handler) as client:
+        health = await client.health()
+        assert health.status == "ok"
+        assert (await client.get_me()).username == "alice"
+        assert seen[-1].headers["Authorization"] == "Bearer pnk_test"
+
+    async with async_client(handler, auth_style="header", token="pnk_header") as client:
+        _ = await client.health()
+        assert seen[-1].headers["X-API-Key"] == "pnk_header"
+
+
+async def test_async_register_and_errors() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/auth/register":
+            return json_response(request, status=201, payload=auth_payload("ses_async"))
+        if request.url.path == "/api/v1/files/x":
+            return json_response(
+                request,
+                status=400,
+                payload={"error": {"code": "invalid_request", "message": "bad id"}},
+            )
+        return json_response(request, status=404)
+
+    async with async_client(handler) as client:
+        result = await client.register("alice", "password123")
+        assert result.session.token == "ses_async"
+        assert client.token == "ses_async"
+        with pytest.raises(APIError) as exc:
+            _ = await client.get_file("x")
+        assert exc.value.code == "invalid_request"
+
+
+async def test_async_upload_download_and_stream(tmp_path: Path) -> None:
+    uploaded: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/api/v1/files":
+            uploaded.append(request.read())
+            return json_response(request, status=201, payload=file_payload(size=4))
+        if request.url.path.endswith("/content") and request.method == "GET":
+            if request.headers.get("If-None-Match") == '"same"':
+                return httpx.Response(304, request=request)
+            return httpx.Response(200, content=b"data", request=request)
+        return json_response(request, status=404)
+
+    async with async_client(handler) as client:
+        _ = await client.upload_file("a.bin", b"data")
+        assert uploaded == [b"data"]
+        assert await client.download_file(FILE_ID) == b"data"
+        assert await client.download_file(FILE_ID, if_none_match='"same"') is None
+        with pytest.raises(NotModifiedError):
+            async with client.open_file(FILE_ID, if_none_match='"same"'):
+                pass
+        destination = tmp_path / "out.bin"
+        assert await client.download_file_to(FILE_ID, destination) is True
+        assert destination.read_bytes() == b"data"
+
+
+async def test_async_api_keys_and_pagination() -> None:
+    calls: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/me/api-keys" and request.method == "POST":
+            calls.append(json.loads(request.content))
+            return json_response(
+                request,
+                status=201,
+                payload={"key": api_key_payload(), "token": "pnk_new"},
+            )
+        if request.url.path.endswith("/rotate"):
+            calls.append(json.loads(request.content))
+            return json_response(
+                request,
+                status=201,
+                payload={"key": api_key_payload(), "token": "pnk_rotated"},
+            )
+        if request.url.path == "/api/v1/files":
+            cursor = request.url.params.get("cursor")
+            if cursor:
+                return json_response(request, payload={"items": [file_payload(name="two")]})
+            return json_response(
+                request, payload={"items": [file_payload()], "next_cursor": "next"}
+            )
+        return json_response(request, status=404)
+
+    async with async_client(handler) as client:
+        _ = await client.create_api_key("ci", expires_in_seconds=60)
+        assert calls[-1] == {"name": "ci", "expires_in_seconds": 60}
+        _ = await client.rotate_api_key(KEY_ID)
+        assert calls[-1] == {}
+        names = [file.name async for file in client.iter_files()]
+        assert names == ["hello.txt", "two"]
+
+
+async def test_async_multipart_resume() -> None:
+    parts: dict[int, bytes] = {}
+    uploaded: list[int] = []
+
+    def session() -> dict[str, Any]:
+        meta = [
+            {
+                "part_number": n,
+                "size": len(data),
+                "hash": "b" * 64,
+                "etag": '"b"',
+                "created_at": "2026-01-02T03:04:05Z",
+            }
+            for n, data in sorted(parts.items())
+        ]
+        return upload_payload(
+            uploaded_bytes=sum(len(v) for v in parts.values()),
+            parts=meta,
+        )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/api/v1/uploads":
+            return json_response(request, status=201, payload=session())
+        if request.method == "GET" and request.url.path == f"/api/v1/uploads/{UPLOAD_ID}":
+            return json_response(request, payload=session())
+        if request.method == "PUT":
+            n = int(request.url.path.rsplit("/", 1)[1])
+            parts[n] = request.read()
+            uploaded.append(n)
+            return json_response(
+                request,
+                payload={
+                    "part_number": n,
+                    "size": len(parts[n]),
+                    "hash": "b" * 64,
+                    "etag": '"b"',
+                    "created_at": "2026-01-02T03:04:05Z",
+                },
+            )
+        if request.method == "POST" and request.url.path.endswith("/complete"):
+            return json_response(request, status=201, payload=file_payload())
+        return json_response(request, status=404)
+
+    async with async_client(handler) as client:
+        _ = await client.upload_multipart("big.bin", b"abcdef", part_size=2)
+        assert uploaded == [1, 2, 3]
+        uploaded.clear()
+        parts.clear()
+        parts[1] = b"ab"
+        _ = await client.upload_multipart("big.bin", b"abcdef", upload_id=UPLOAD_ID)
+        assert uploaded == [2, 3]
