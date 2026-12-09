@@ -48,6 +48,14 @@ class P2PIntegrityError(P2PError):
     """A peer or fallback response failed manifest/hash verification."""
 
 
+class P2PTicketError(P2PError):
+    """A peer rejected a transfer ticket (for example because it expired)."""
+
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+        super().__init__(f"peer rejected ticket: HTTP {status_code}")
+
+
 class NotModifiedError(APIError):
     """Raised by streaming downloads when ``If-None-Match`` matched."""
 

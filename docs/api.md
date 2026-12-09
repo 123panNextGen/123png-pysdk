@@ -83,6 +83,8 @@
 
 `PeerNode(cache_dir=..., max_cache_bytes=...)` 会在超限时按 mtime 淘汰最久未使用的缓存（至少保留当前写入文件）。`python -m png123.peer` 提供常驻节点 CLI。
 
+文件下载会在票据过期（peer 401）时自动刷新 manifest 和票据；分享下载不做票据刷新，失败时整包回退以保持下载计数语义。`P2PTicketError` 表示 peer 拒绝了票据。
+
 `p2p_download` 返回 `P2PDownloadResult`（`bytes_from_peers`、
 `bytes_from_server`、`chunks_from_*`、`peers_used`、`resumed_chunks`）。
 默认 `allow_private_peers=False`，会拒绝回环/私网/链路本地/保留地址；

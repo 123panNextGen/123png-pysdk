@@ -41,7 +41,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from ._common import ProgressCallback
-from .errors import APIError, P2PError, P2PIntegrityError, raise_for_response
+from .errors import APIError, P2PError, P2PIntegrityError, P2PTicketError, raise_for_response
 from .models import P2PDownloadResult, P2PManifest, P2PPeerRegistration
 
 if TYPE_CHECKING:
@@ -620,7 +620,7 @@ def _fetch_peer_chunk(
         ) as response,
     ):
         if response.status_code == 401 or response.status_code == 403:
-            raise P2PError(f"peer rejected ticket: {response.status_code}")
+            raise P2PTicketError(response.status_code)
         if not response.is_success:
             _ = response.read()
             raise_for_response(response)
@@ -835,10 +835,45 @@ def download_p2p_manifest(
         if _peer_allowed(route.endpoint, allow_private_peers)
         and (route.expires_at is None or route.expires_at.timestamp() > time.time())
     ]
+    routes_lock = threading.Lock()
+    last_refresh = 0.0
+
+    def refresh_routes() -> bool:
+        nonlocal routes, last_refresh
+        if share_token is not None or file_id is None:
+            return False
+        now = time.time()
+        with routes_lock:
+            if now - last_refresh < 5.0:
+                return False
+            try:
+                fresh = client.get_p2p_manifest(file_id)
+            except (APIError, httpx.HTTPError):
+                return False
+            if fresh.hash != manifest.hash or fresh.manifest_etag != manifest.manifest_etag:
+                return False
+            candidates = [
+                route
+                for route in fresh.peers
+                if _peer_allowed(route.endpoint, allow_private_peers)
+                and (route.expires_at is None or route.expires_at.timestamp() > now)
+            ]
+            if candidates:
+                routes = candidates
+            last_refresh = now
+            return bool(candidates)
+
     if not routes and not fallback:
         raise P2PError("no reachable P2P peers and fallback is disabled")
     if share_token is not None and not routes:
         return _download_share_whole(client, share_token, target, manifest.size)
+    if routes:
+        nearest = min(
+            (route.expires_at.timestamp() for route in routes if route.expires_at is not None),
+            default=float("inf"),
+        )
+        if nearest < time.time() + 30:
+            _ = refresh_routes()
 
     temp = _temp_path(target)
     state_path = _state_path(target)
@@ -872,12 +907,13 @@ def download_p2p_manifest(
         offset = index * manifest.chunk_size
         length = _chunk_length(manifest, index)
         last_error: Exception | None = None
-        if routes:
-            start = index % len(routes)
-            ordered = routes[start:] + routes[:start]
-        else:
-            ordered = []
         for attempt in range(max(0, chunk_retries) + 1):
+            current = routes
+            if current:
+                start = index % len(current)
+                ordered = current[start:] + current[:start]
+            else:
+                ordered = []
             for route in ordered:
                 try:
                     data = _fetch_peer_chunk(
@@ -886,6 +922,9 @@ def download_p2p_manifest(
                     if len(data) != length:
                         raise P2PIntegrityError("peer chunk length mismatch")
                     return offset, data, True, str(route.peer_id)
+                except P2PTicketError as exc:
+                    last_error = exc
+                    _ = refresh_routes()
                 except (P2PError, P2PIntegrityError, APIError, httpx.HTTPError, ValueError) as exc:
                     last_error = exc
             if attempt < chunk_retries:

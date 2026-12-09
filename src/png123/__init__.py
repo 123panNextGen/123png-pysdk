@@ -6,7 +6,7 @@ The package exposes synchronous :class:`Client` and asynchronous
 
 from .async_client import AsyncClient
 from .client import Client
-from .errors import APIError, NotModifiedError, P2PError, P2PIntegrityError
+from .errors import APIError, NotModifiedError, P2PError, P2PIntegrityError, P2PTicketError
 from .models import (
     APIKey,
     APIKeyCreateResult,
@@ -53,6 +53,7 @@ __all__ = [
     "P2PPeer",
     "P2PPeerRegistration",
     "P2PPeerRoute",
+    "P2PTicketError",
     "Page",
     "Session",
     "Share",

@@ -174,6 +174,7 @@ result = client.p2p_download_share(
 - 服务器只返回同一用户 peer；公共分享 P2P 需服务端 `P2P_SHARE_ENABLED=true`（默认关闭，避免暴露 peer 地址）。
 - 每片都按服务器 manifest 的 SHA-256 校验，最终校验整文件哈希；P2P 数据使用 AES-256-GCM。
 - 支持断点续传：临时文件为 `<destination>.p2p-part`，状态为 `<destination>.p2p.json`。
+- 文件下载在票据临近过期或 peer 返回 401 时自动重新获取 manifest/票据；分享下载不重复消耗额度，失败时整包回退。
 - 无 NAT 穿透：peer 需公网可达/端口映射/同局域网，否则自动回退服务器。
 - `PeerNode(max_cache_bytes=10 << 30)` 可启用 LRU 缓存上限；上传分片会刷新最近使用时间。
 - 常驻缓存节点可直接运行：

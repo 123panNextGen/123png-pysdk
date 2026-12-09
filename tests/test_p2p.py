@@ -6,6 +6,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -466,3 +467,77 @@ def test_peer_cli_parser() -> None:
 
     with pytest.raises(argparse.ArgumentTypeError):
         _parse_listen("bad")
+
+
+def test_download_refreshes_expired_ticket(
+    peer_server: tuple[PeerNode, _PeerHTTPServer, str, Ed25519PrivateKey],
+    tmp_path: Path,
+) -> None:
+    node, _server, digest, server_key = peer_server
+    content = b"hello p2p world"
+    content_key = b"r" * 32
+    ticket, _ = make_ticket(
+        server_key,
+        X25519PublicKey.from_public_bytes(_b64d(node.public_key)),
+        cast(uuid.UUID, node.peer_id),
+        digest,
+        4,
+        (len(content) + 3) // 4,
+        content_key,
+    )
+    hashes = [hashlib.sha256(content[i : i + 4]).hexdigest() for i in range(0, len(content), 4)]
+    base = P2PManifest(
+        file_id=uuid.uuid4(),
+        hash=digest,
+        size=len(content),
+        chunk_size=4,
+        chunk_count=len(hashes),
+        chunk_hashes=hashes,
+        manifest_etag="refresh-etag",
+        peers=[],
+    )
+    bad_route = P2PPeerRoute(
+        peer_id=cast(uuid.UUID, node.peer_id),
+        name="peer",
+        endpoint=cast(str, node.endpoint),
+        ticket="not-a-ticket",
+        key=_b64e(content_key),
+        expires_at=None,
+    )
+    good_route = P2PPeerRoute(
+        peer_id=cast(uuid.UUID, node.peer_id),
+        name="peer",
+        endpoint=cast(str, node.endpoint),
+        ticket=ticket,
+        key=_b64e(content_key),
+        expires_at=None,
+    )
+    first = replace(base, peers=[bad_route])
+    second = replace(base, peers=[good_route])
+
+    class Refreshing(_Control):
+        def __init__(self) -> None:
+            super().__init__(first, content)
+            self.calls = 0
+
+        def get_p2p_manifest(self, _file_id: Any) -> P2PManifest:
+            self.calls += 1
+            return second if self.calls > 1 else first
+
+    control = Refreshing()
+    destination = tmp_path / "refresh.bin"
+    result = download_p2p(
+        cast(Any, control),
+        "file-id",
+        destination,
+        share_token=None,
+        allow_private_peers=True,
+        max_parallel=1,
+        chunk_retries=1,
+        fallback=False,
+        progress=None,
+        peer=None,
+    )
+    assert destination.read_bytes() == content
+    assert result.bytes_from_peers == len(content)
+    assert control.calls >= 2
