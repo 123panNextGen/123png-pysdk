@@ -81,7 +81,7 @@
 | `p2p_download(file_id, destination, ...)` | 直连 peer + 服务器回退 |
 | `p2p_download_share(token, destination, ...)` | 分享 P2P + 服务器回退 |
 
-`PeerNode(cache_dir=..., max_cache_bytes=...)` 会在超限时按 mtime 淘汰最久未使用的缓存（至少保留当前写入文件）。`python -m png123.peer` 提供常驻节点 CLI。
+`PeerNode(cache_dir=..., max_cache_bytes=...)` 会在超限时按 mtime 淘汰最久未使用的缓存（至少保留当前写入文件）。`PeerNode(enable_nat=True)` 会尝试 UPnP/NAT-PMP 自动映射 TCP 端口；需要非回环 `listen_host`，失败时启动报错，建议同时配置 `public_endpoint` 或端口映射。`python -m png123.peer` 提供常驻节点 CLI。
 
 文件下载会在票据过期（peer 401）时自动刷新 manifest 和票据；分享下载不做票据刷新，失败时整包回退以保持下载计数语义。`P2PTicketError` 表示 peer 拒绝了票据。
 

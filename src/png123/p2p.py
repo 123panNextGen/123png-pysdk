@@ -43,6 +43,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from ._common import ProgressCallback
 from .errors import APIError, P2PError, P2PIntegrityError, P2PTicketError, raise_for_response
 from .models import P2PDownloadResult, P2PManifest, P2PPeerRegistration
+from .nat import NATMapper
 
 if TYPE_CHECKING:
     from .client import Client
@@ -277,6 +278,8 @@ class PeerNode:
         public_endpoint: str | None = None,
         heartbeat_interval: float = 60.0,
         max_cache_bytes: int | None = None,
+        enable_nat: bool = False,
+        nat_lease_seconds: int = 3600,
         client: Client | None = None,
     ) -> None:
         from .client import Client
@@ -295,6 +298,9 @@ class PeerNode:
         if max_cache_bytes is not None and max_cache_bytes < 0:
             raise ValueError("max_cache_bytes must not be negative")
         self.max_cache_bytes = max_cache_bytes or None
+        self.enable_nat = enable_nat
+        self.nat_lease_seconds = max(60, nat_lease_seconds)
+        self._nat_mapper: NATMapper | None = None
         self._client = client or Client(base_url, token=token)
         self._owns_client = client is None
         self._private_key = self._load_or_create_key()
@@ -326,6 +332,10 @@ class PeerNode:
     def cached_hashes(self) -> list[str]:
         with self._cache_lock:
             return sorted(self._cached)
+
+    @property
+    def nat_mapping(self) -> Any | None:
+        return self._nat_mapper.mapping if self._nat_mapper is not None else None
 
     @property
     def cached_bytes(self) -> int:
@@ -405,11 +415,28 @@ class PeerNode:
         """Start the peer HTTP server, register with the server and heartbeat."""
         if self._server is not None:
             return self
+        if (
+            self.enable_nat
+            and not self.public_endpoint
+            and self.listen_host in {"127.0.0.1", "::1", "localhost"}
+        ):
+            raise ValueError("enable_nat requires a non-loopback listen_host")
         server = _PeerHTTPServer((self.listen_host, self.listen_port), self)
         self._server = server
         port = int(server.server_address[1])
         if self.public_endpoint:
             endpoint = self.public_endpoint
+        elif self.enable_nat:
+            local_ip = None if self.listen_host in {"0.0.0.0", "::", ""} else self.listen_host
+            mapper = NATMapper(port, lease_seconds=self.nat_lease_seconds, local_ip=local_ip)
+            mapping = mapper.open()
+            if mapping is None:
+                server.server_close()
+                raise RuntimeError(
+                    "NAT port mapping failed; configure public_endpoint or port forwarding"
+                )
+            self._nat_mapper = mapper
+            endpoint = f"http://{mapping.external_ip}:{mapping.external_port}"
         else:
             host = self.listen_host
             if host in {"0.0.0.0", "::", ""}:
@@ -427,6 +454,9 @@ class PeerNode:
         try:
             self._register()
         except Exception:
+            if self._nat_mapper is not None:
+                self._nat_mapper.close()
+                self._nat_mapper = None
             server.shutdown()
             server.server_close()
             self._server = None
@@ -467,6 +497,14 @@ class PeerNode:
     def _advertise(self) -> None:
         if self.peer_id is None or self.endpoint is None:
             return
+        if self._nat_mapper is not None:
+            if not self._nat_mapper.renew():
+                self._nat_mapper.close()
+                if self._nat_mapper.open() is None:
+                    raise RuntimeError("NAT mapping renewal failed")
+            mapping = self._nat_mapper.mapping
+            if mapping is not None:
+                self.endpoint = f"http://{mapping.external_ip}:{mapping.external_port}"
         try:
             reg = self._client.update_peer(
                 self.peer_id, self.name, self.endpoint, self.public_key, self.cached_hashes
@@ -486,6 +524,9 @@ class PeerNode:
         if self.peer_id is not None:
             with contextlib.suppress(Exception):
                 self._client.delete_peer(self.peer_id)
+        if self._nat_mapper is not None:
+            self._nat_mapper.close()
+            self._nat_mapper = None
         if self._server is not None:
             self._server.shutdown()
             self._server.server_close()

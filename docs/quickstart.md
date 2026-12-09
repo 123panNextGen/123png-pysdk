@@ -181,9 +181,9 @@ with Client(base, token=token) as client:
 ```bash
 python -m png123.peer --base-url "$BASE" --token "$TOKEN" \
   --cache-dir ./cache --listen 0.0.0.0:9443 \
-  --public-endpoint http://192.0.2.10:9443 --max-cache-bytes 10737418240
+  --nat --max-cache-bytes 10737418240
 ```
 
-P2P 的 manifest 和票据由服务端签发；客户端必须保留 manifest 校验。没有 peer、
+`--nat` 会尝试 UPnP/NAT-PMP 开放一个 TCP 端口，仅应在可信网络开启；失败时使用 `--public-endpoint` 手动映射。P2P 的 manifest 和票据由服务端签发；客户端必须保留 manifest 校验。没有 peer、
 票据过期或校验失败时自动回退服务器 Range 下载。`PeerNode` 缓存目录是明文
 （0700/0600），需要静态加密时请使用全盘加密。

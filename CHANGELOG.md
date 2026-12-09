@@ -12,6 +12,7 @@
 - `Client.p2p_download` / `p2p_download_share` 与异步版本：manifest 校验、多 peer 并发、断点续传、服务器 Range 回退。
 - P2P 控制 API：`register_peer`、`update_peer`、`list_peers`、`delete_peer`、`get_p2p_manifest`、`get_share_p2p_manifest`。
 - `PeerNode(max_cache_bytes=...)` LRU 缓存淘汰，以及 `python -m png123.peer` 常驻节点 CLI。
+- 可选 NAT 映射：`PeerNode(enable_nat=True)` / `--nat` 通过 UPnP IGD 或 NAT-PMP 映射单个 TCP 端口，定期续租并在停止时删除；失败回退手动 endpoint。
 - 文件 P2P 下载在票据临近过期/401 时自动刷新 manifest 与票据；分享保持整包回退以避免重复计数。
 - 安全：Ed25519 票据验证、X25519+HKDF 解包内容密钥、每片 SHA-256、私网 SSRF 默认拒绝、缓存 0700/0600。
 - 可选依赖 `cryptography`（`[p2p]` extra）；`P2PError` / `P2PIntegrityError`。

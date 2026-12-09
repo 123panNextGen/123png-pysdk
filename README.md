@@ -175,7 +175,7 @@ result = client.p2p_download_share(
 - 每片都按服务器 manifest 的 SHA-256 校验，最终校验整文件哈希；P2P 数据使用 AES-256-GCM。
 - 支持断点续传：临时文件为 `<destination>.p2p-part`，状态为 `<destination>.p2p.json`。
 - 文件下载在票据临近过期或 peer 返回 401 时自动重新获取 manifest/票据；分享下载不重复消耗额度，失败时整包回退。
-- 无 NAT 穿透：peer 需公网可达/端口映射/同局域网，否则自动回退服务器。
+- 可选 NAT 映射：`PeerNode(enable_nat=True)` / `python -m png123.peer --nat` 会尝试 UPnP IGD 或 NAT-PMP，自动映射一个 TCP 端口并定期续租；需显式开启，仅支持路由器实现，失败时回退手动 `public_endpoint`/服务器。
 - `PeerNode(max_cache_bytes=10 << 30)` 可启用 LRU 缓存上限；上传分片会刷新最近使用时间。
 - 常驻缓存节点可直接运行：
 
@@ -185,10 +185,14 @@ python -m png123.peer \
   --token "$PNG123_TOKEN" \
   --cache-dir ./cache \
   --listen 0.0.0.0:9443 \
-  --public-endpoint http://192.0.2.10:9443 \
+  --nat \
   --max-cache-bytes 10737418240 \
   --seed report.pdf
 ```
+
+无法使用 UPnP/NAT-PMP 时改用 `--public-endpoint http://<公网地址>:9443` 并手动配置端口映射。
+
+> `--nat` 会在路由器上开放一个 TCP 端口；仅应在可信网络/设备上开启。peer 数据仍受票据和 AES-GCM 保护，但端口会暴露给互联网。
 
 - 异步客户端：`await client.p2p_download(...)`，内部在线程中执行磁盘与 peer HTTP 操作。
 

@@ -60,6 +60,17 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="evict least-recently-used blobs above this size (default: unlimited)",
     )
+    parser.add_argument(
+        "--nat",
+        action="store_true",
+        help="try UPnP/NAT-PMP TCP port mapping (requires non-loopback --listen)",
+    )
+    parser.add_argument(
+        "--nat-lease",
+        type=int,
+        default=3600,
+        help="NAT mapping lease seconds (default: 3600)",
+    )
     parser.add_argument("--seed", action="append", default=[], help="file to cache before start")
     return parser
 
@@ -82,6 +93,8 @@ def main(argv: list[str] | None = None) -> int:
         public_endpoint=args.public_endpoint,
         heartbeat_interval=args.heartbeat,
         max_cache_bytes=args.max_cache_bytes,
+        enable_nat=args.nat,
+        nat_lease_seconds=args.nat_lease,
     )
     try:
         for seed in args.seed:
