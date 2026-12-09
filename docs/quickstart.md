@@ -129,3 +129,18 @@ except httpx.TimeoutException:
 ```
 
 服务端稳定错误码在 `exc.code`；反馈问题时请附带 `exc.request_id`。
+
+可配置幂等重试：
+
+```python
+client = Client(
+    base,
+    token=token,
+    max_retries=2,
+    retry_backoff=0.25,
+    # 默认 {429, 500, 502, 503, 504}，会尊重 Retry-After
+)
+```
+
+只重试 `GET`/`HEAD`/`OPTIONS`/`PUT`/`DELETE`，不会自动重试 `POST`。
+`PUT` 的请求体必须是 bytes 才会重试，避免重复消费流式 body。

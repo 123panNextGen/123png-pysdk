@@ -2,6 +2,18 @@
 
 本项目的所有重要变更记录在此。
 
+## [Unreleased]
+
+### 新增
+
+- 可配置幂等重试（`GET`/`HEAD`/`OPTIONS`/`PUT`/`DELETE` 的 429/5xx；尊重 `Retry-After`）。
+- 公开分享流式下载到文件 `download_share_to`（同步/异步）。
+
+### 修复
+
+- 流式响应（下载/分享）出错时先读取错误 body，正确解析 `APIError.code`/`message`/`request_id`，避免 `ResponseNotRead`。
+- 增加 `trust_env` 开关，便于代理环境下使用本地服务。
+
 ## [0.1.0] - 2026-12-09
 
 ### 新增

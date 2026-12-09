@@ -340,3 +340,60 @@ def test_multipart_and_resume(make_client: Any) -> None:
     parts[1] = b"ab"
     _ = client.upload_multipart("big.bin", b"abcdef", upload_id=UPLOAD_ID)
     assert uploaded == [2, 3]
+
+
+def test_retries_idempotent_requests_only(make_client: Any) -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method)
+        if request.url.path == "/healthz":
+            if len([c for c in calls if c == "GET"]) < 3:
+                return json_response(request, status=503, payload={"error": "busy"})
+            return json_response(request, payload={"status": "ok"})
+        if request.url.path == "/api/v1/files":
+            return json_response(request, status=503, payload={"error": "busy"})
+        return json_response(request, status=404)
+
+    client = make_client(handler, max_retries=2, retry_backoff=0)
+    assert client.health().status == "ok"
+    assert len([c for c in calls if c == "GET"]) == 3
+
+    with pytest.raises(APIError) as exc:
+        _ = client.upload_file("x.txt", b"x")
+    assert exc.value.status_code == 503
+    assert [c for c in calls if c == "POST"] == ["POST"]
+
+
+def test_download_share_to(make_client: Any, tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/shares/shr_token/content":
+            return httpx.Response(200, content=b"shared-data", request=request)
+        return json_response(request, status=404)
+
+    client = make_client(handler)
+    destination = tmp_path / "shared.bin"
+    assert client.download_share_to("shr_token", destination) is True
+    assert destination.read_bytes() == b"shared-data"
+
+
+def test_streaming_error_body_is_parsed(make_client: Any) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return json_response(
+            request,
+            status=410,
+            payload={
+                "error": {
+                    "code": "gone",
+                    "message": "share exhausted",
+                    "request_id": "req-gone",
+                }
+            },
+        )
+
+    client = make_client(handler)
+    with pytest.raises(APIError) as exc:
+        _ = client.download_share("shr_token")
+    assert exc.value.status_code == 410
+    assert exc.value.code == "gone"
+    assert exc.value.request_id == "req-gone"

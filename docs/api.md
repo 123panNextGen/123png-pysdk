@@ -63,6 +63,7 @@
 | `revoke_share(share_id)` | `DELETE /api/v1/shares/{id}` |
 | `open_share(token, ...)` | `GET /api/v1/shares/{token}/content`（公开） |
 | `download_share(token, ...)` | 缓冲式公开下载 |
+| `download_share_to(token, destination, ...)` | 流式写入本地文件 |
 | `head_share(token, ...)` | `HEAD /api/v1/shares/{token}/content`（公开） |
 
 ## 分片上传

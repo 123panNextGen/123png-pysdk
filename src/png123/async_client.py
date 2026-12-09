@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 from urllib.parse import quote
@@ -60,6 +60,14 @@ def _items(payload: Mapping[str, Any], converter: Any) -> list[Any]:
     return [converter(item) for item in raw if isinstance(item, dict)]
 
 
+_IDEMPOTENT = frozenset({"GET", "HEAD", "OPTIONS", "PUT", "DELETE"})
+_RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
+
+
+def _can_retry_content(content: Any) -> bool:
+    return content is None or isinstance(content, (bytes, str, bytearray, memoryview))
+
+
 class AsyncClient:
     """Asynchronous 123png API client.
 
@@ -83,11 +91,19 @@ class AsyncClient:
         follow_redirects: bool = False,
         trust_env: bool = True,
         auto_auth: bool = True,
+        max_retries: int = 0,
+        retry_backoff: float = 0.25,
+        retry_statuses: frozenset[int] = _RETRYABLE_STATUS,
     ) -> None:
         self.base_url = normalize_base_url(base_url)
         self.token = token
         self.auth_style = auth_style
         self.auto_auth = auto_auth
+        if max_retries < 0 or retry_backoff < 0:
+            raise ValueError("max_retries and retry_backoff must not be negative")
+        self.max_retries = max_retries
+        self.retry_backoff = retry_backoff
+        self.retry_statuses = retry_statuses
         self._http = httpx.AsyncClient(
             base_url=self.base_url,
             timeout=timeout,
@@ -119,7 +135,24 @@ class AsyncClient:
     ) -> httpx.Response:
         headers = dict(kwargs.pop("headers", {}) or {})
         headers.update(auth_headers(self.token, self.auth_style))
-        response = await self._http.request(method, path, headers=headers, **kwargs)
+        content = kwargs.get("content")
+        can_retry = method.upper() in _IDEMPOTENT and _can_retry_content(content)
+        attempt = 0
+        while True:
+            response = await self._http.request(method, path, headers=headers, **kwargs)
+            if (
+                not can_retry
+                or response.status_code not in self.retry_statuses
+                or attempt >= self.max_retries
+            ):
+                break
+            delay = self.retry_backoff * (2**attempt)
+            retry_after = response.headers.get("Retry-After")
+            if retry_after is not None:
+                with suppress(ValueError):
+                    delay = min(float(retry_after), 5.0)
+            await asyncio.sleep(delay)
+            attempt += 1
         if check:
             raise_for_response(response)
         return response
@@ -376,6 +409,8 @@ class AsyncClient:
         ) as response:
             if response.status_code == 304:
                 raise NotModifiedError(response)
+            if not response.is_success:
+                _ = await response.aread()
             raise_for_response(response)
             yield response.aiter_bytes(chunk_size)
 
@@ -501,6 +536,8 @@ class AsyncClient:
         ) as response:
             if response.status_code == 304:
                 raise NotModifiedError(response)
+            if not response.is_success:
+                _ = await response.aread()
             raise_for_response(response)
             yield response.aiter_bytes(chunk_size)
 
@@ -524,6 +561,28 @@ class AsyncClient:
                 return b"".join([chunk async for chunk in chunks])
         except NotModifiedError:
             return None
+
+    async def download_share_to(
+        self,
+        token: str,
+        destination: str | Path,
+        *,
+        byte_range: str | None = None,
+        chunk_size: int = 1 << 20,
+    ) -> bool:
+        try:
+            async with self.open_share(
+                token, byte_range=byte_range, chunk_size=chunk_size
+            ) as chunks:
+                handle = cast(BinaryIO, await asyncio.to_thread(Path(destination).open, "wb"))
+                try:
+                    async for chunk in chunks:
+                        _ = await asyncio.to_thread(handle.write, chunk)
+                finally:
+                    await asyncio.to_thread(handle.close)
+            return True
+        except NotModifiedError:
+            return False
 
     async def head_share(
         self,

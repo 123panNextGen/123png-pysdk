@@ -73,6 +73,9 @@ client = Client(base, token="pnk_...", auth_style="bearer")
 
 # 也可以使用 X-API-Key
 client = Client(base, token="pnk_...", auth_style="header")
+
+# 幂等请求自动重试 2 次（GET/HEAD/PUT/DELETE 的 429/5xx）
+client = Client(base, token="pnk_...", max_retries=2, retry_backoff=0.25)
 ```
 
 `auto_auth=True`（默认）时，`login()`/`register()` 会自动更新
@@ -118,7 +121,7 @@ print(info.content_length, info.etag)
 
 `open_file` 在 `304 Not Modified` 时抛出 `NotModifiedError`；
 `download_file` 则返回 `None`。公开分享下载使用 `open_share`、
-`download_share`、`head_share`，不需要凭证。
+`download_share`、`download_share_to`、`head_share`，不需要凭证。
 
 ## 分片 / 断点续传
 
@@ -205,7 +208,9 @@ except APIError as exc:
 ```
 
 网络/超时错误沿用 `httpx` 异常（如 `httpx.TimeoutException`、
-`httpx.TransportError`）。SDK 不会自动重试写操作。
+`httpx.TransportError`）。可选 `max_retries` 仅重试幂等方法
+（`GET`/`HEAD`/`OPTIONS`/`PUT`/`DELETE`）的 `429`/`5xx` 响应，
+不会重试 `POST`；默认关闭，建议读取密集场景设为 2。
 
 ## API 覆盖
 

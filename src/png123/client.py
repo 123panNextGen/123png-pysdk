@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Generator, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
+from time import sleep
 from typing import Any, cast
 from urllib.parse import quote
 from uuid import UUID
@@ -59,6 +60,14 @@ def _items(payload: Mapping[str, Any], converter: Any) -> list[Any]:
     return [converter(item) for item in raw if isinstance(item, dict)]
 
 
+_IDEMPOTENT = frozenset({"GET", "HEAD", "OPTIONS", "PUT", "DELETE"})
+_RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
+
+
+def _can_retry_content(content: Any) -> bool:
+    return content is None or isinstance(content, (bytes, str, bytearray, memoryview))
+
+
 class Client:
     """Synchronous 123png API client.
 
@@ -79,11 +88,19 @@ class Client:
         follow_redirects: bool = False,
         trust_env: bool = True,
         auto_auth: bool = True,
+        max_retries: int = 0,
+        retry_backoff: float = 0.25,
+        retry_statuses: frozenset[int] = _RETRYABLE_STATUS,
     ) -> None:
         self.base_url = normalize_base_url(base_url)
         self.token = token
         self.auth_style = auth_style
         self.auto_auth = auto_auth
+        if max_retries < 0 or retry_backoff < 0:
+            raise ValueError("max_retries and retry_backoff must not be negative")
+        self.max_retries = max_retries
+        self.retry_backoff = retry_backoff
+        self.retry_statuses = retry_statuses
         self._http = httpx.Client(
             base_url=self.base_url,
             timeout=timeout,
@@ -115,7 +132,24 @@ class Client:
     ) -> httpx.Response:
         headers = dict(kwargs.pop("headers", {}) or {})
         headers.update(auth_headers(self.token, self.auth_style))
-        response = self._http.request(method, path, headers=headers, **kwargs)
+        content = kwargs.get("content")
+        can_retry = method.upper() in _IDEMPOTENT and _can_retry_content(content)
+        attempt = 0
+        while True:
+            response = self._http.request(method, path, headers=headers, **kwargs)
+            if (
+                not can_retry
+                or response.status_code not in self.retry_statuses
+                or attempt >= self.max_retries
+            ):
+                break
+            delay = self.retry_backoff * (2**attempt)
+            retry_after = response.headers.get("Retry-After")
+            if retry_after is not None:
+                with suppress(ValueError):
+                    delay = min(float(retry_after), 5.0)
+            sleep(delay)
+            attempt += 1
         if check:
             raise_for_response(response)
         return response
@@ -366,6 +400,8 @@ class Client:
         ) as response:
             if response.status_code == 304:
                 raise NotModifiedError(response)
+            if not response.is_success:
+                _ = response.read()
             raise_for_response(response)
             yield response.iter_bytes(chunk_size)
 
@@ -484,6 +520,8 @@ class Client:
         with self._http.stream("GET", self._share_content_path(token), headers=headers) as response:
             if response.status_code == 304:
                 raise NotModifiedError(response)
+            if not response.is_success:
+                _ = response.read()
             raise_for_response(response)
             yield response.iter_bytes(chunk_size)
 
@@ -507,6 +545,25 @@ class Client:
                 return b"".join(chunks)
         except NotModifiedError:
             return None
+
+    def download_share_to(
+        self,
+        token: str,
+        destination: str | Path,
+        *,
+        byte_range: str | None = None,
+        chunk_size: int = 1 << 20,
+    ) -> bool:
+        try:
+            with (
+                self.open_share(token, byte_range=byte_range, chunk_size=chunk_size) as chunks,
+                Path(destination).open("wb") as handle,
+            ):
+                for chunk in chunks:
+                    _ = handle.write(chunk)
+            return True
+        except NotModifiedError:
+            return False
 
     def head_share(
         self,

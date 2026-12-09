@@ -187,3 +187,47 @@ async def test_async_multipart_resume() -> None:
         parts[1] = b"ab"
         _ = await client.upload_multipart("big.bin", b"abcdef", upload_id=UPLOAD_ID)
         assert uploaded == [2, 3]
+
+
+async def test_async_retries_idempotent_only() -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method)
+        if request.url.path == "/healthz":
+            if len([c for c in calls if c == "GET"]) < 2:
+                return json_response(request, status=503, payload={"error": "busy"})
+            return json_response(request, payload={"status": "ok"})
+        return json_response(request, status=503, payload={"error": "busy"})
+
+    async with async_client(handler, max_retries=2, retry_backoff=0) as client:
+        assert (await client.health()).status == "ok"
+        assert len([c for c in calls if c == "GET"]) == 2
+        with pytest.raises(APIError):
+            await client.create_api_key("ci")
+        assert [c for c in calls if c == "POST"] == ["POST"]
+
+
+async def test_async_download_share_to(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"shared-data", request=request)
+
+    async with async_client(handler) as client:
+        destination = tmp_path / "shared.bin"
+        assert await client.download_share_to("shr_token", destination) is True
+        assert destination.read_bytes() == b"shared-data"
+
+
+async def test_async_streaming_error_body_is_parsed() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return json_response(
+            request,
+            status=410,
+            payload={"error": {"code": "gone", "message": "share exhausted"}},
+        )
+
+    async with async_client(handler) as client:
+        with pytest.raises(APIError) as exc:
+            _ = await client.download_share("shr_token")
+        assert exc.value.status_code == 410
+        assert exc.value.code == "gone"

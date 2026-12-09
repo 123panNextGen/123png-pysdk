@@ -56,7 +56,9 @@ def error_from_response(response: httpx.Response) -> APIError:
     request_id: str | None = None
     try:
         payload: Any = response.json()
-    except ValueError:
+    except (ValueError, httpx.ResponseNotRead, RuntimeError):
+        # Streaming/async responses may not have been read yet. Callers that
+        # can read the body do so before raising; otherwise use the status.
         payload = None
     if isinstance(payload, dict):
         detail = payload.get("error")
