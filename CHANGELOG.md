@@ -11,6 +11,7 @@
 - `PeerNode` 缓存节点：X25519 身份、缓存扫描、注册/心跳、分片 AES-256-GCM 服务。
 - `Client.p2p_download` / `p2p_download_share` 与异步版本：manifest 校验、多 peer 并发、断点续传、服务器 Range 回退。
 - P2P 控制 API：`register_peer`、`update_peer`、`list_peers`、`delete_peer`、`get_p2p_manifest`、`get_share_p2p_manifest`。
+- `PeerNode(max_cache_bytes=...)` LRU 缓存淘汰，以及 `python -m png123.peer` 常驻节点 CLI。
 - 安全：Ed25519 票据验证、X25519+HKDF 解包内容密钥、每片 SHA-256、私网 SSRF 默认拒绝、缓存 0700/0600。
 - 可选依赖 `cryptography`（`[p2p]` extra）；`P2PError` / `P2PIntegrityError`。
 

@@ -176,6 +176,14 @@ with Client(base, token=token) as client:
     print(result.bytes_from_peers, result.chunks_from_server)
 ```
 
+常驻缓存节点：
+
+```bash
+python -m png123.peer --base-url "$BASE" --token "$TOKEN" \
+  --cache-dir ./cache --listen 0.0.0.0:9443 \
+  --public-endpoint http://192.0.2.10:9443 --max-cache-bytes 10737418240
+```
+
 P2P 的 manifest 和票据由服务端签发；客户端必须保留 manifest 校验。没有 peer、
 票据过期或校验失败时自动回退服务器 Range 下载。`PeerNode` 缓存目录是明文
 （0700/0600），需要静态加密时请使用全盘加密。

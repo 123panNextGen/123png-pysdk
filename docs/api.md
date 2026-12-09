@@ -81,6 +81,8 @@
 | `p2p_download(file_id, destination, ...)` | 直连 peer + 服务器回退 |
 | `p2p_download_share(token, destination, ...)` | 分享 P2P + 服务器回退 |
 
+`PeerNode(cache_dir=..., max_cache_bytes=...)` 会在超限时按 mtime 淘汰最久未使用的缓存（至少保留当前写入文件）。`python -m png123.peer` 提供常驻节点 CLI。
+
 `p2p_download` 返回 `P2PDownloadResult`（`bytes_from_peers`、
 `bytes_from_server`、`chunks_from_*`、`peers_used`、`resumed_chunks`）。
 默认 `allow_private_peers=False`，会拒绝回环/私网/链路本地/保留地址；

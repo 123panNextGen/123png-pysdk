@@ -222,6 +222,8 @@ class _PeerHandler(BaseHTTPRequestHandler):
         if len(data) != length:
             self._send_error(500, "short read")
             return
+        with contextlib.suppress(OSError):
+            os.utime(blob_path, None)
         digest = hashlib.sha256(data).hexdigest()
         expected = self.headers.get("X-123png-Chunk-SHA256", "").lower()
         if expected and digest != expected:
@@ -274,6 +276,7 @@ class PeerNode:
         listen_port: int = 0,
         public_endpoint: str | None = None,
         heartbeat_interval: float = 60.0,
+        max_cache_bytes: int | None = None,
         client: Client | None = None,
     ) -> None:
         from .client import Client
@@ -289,6 +292,9 @@ class PeerNode:
         self.listen_port = listen_port
         self.public_endpoint = public_endpoint.rstrip("/") if public_endpoint else None
         self.heartbeat_interval = max(5.0, heartbeat_interval)
+        if max_cache_bytes is not None and max_cache_bytes < 0:
+            raise ValueError("max_cache_bytes must not be negative")
+        self.max_cache_bytes = max_cache_bytes or None
         self._client = client or Client(base_url, token=token)
         self._owns_client = client is None
         self._private_key = self._load_or_create_key()
@@ -306,6 +312,7 @@ class PeerNode:
         self.expires_at: float | None = None
         self.base_path = "/"
         self._scan_cache()
+        self._evict_cache()
 
     @property
     def public_key(self) -> str:
@@ -319,6 +326,48 @@ class PeerNode:
     def cached_hashes(self) -> list[str]:
         with self._cache_lock:
             return sorted(self._cached)
+
+    @property
+    def cached_bytes(self) -> int:
+        total = 0
+        with self._cache_lock:
+            for digest in self._cached:
+                try:
+                    total += (self._blob_dir / digest).stat().st_size
+                except OSError:
+                    continue
+        return total
+
+    def _evict_cache(self, *, keep: str | None = None) -> None:
+        """Remove least-recently-used blobs until the cache fits the limit."""
+        if self.max_cache_bytes is None:
+            return
+        with self._cache_lock:
+            entries: list[tuple[float, int, str]] = []
+            total = 0
+            for digest in list(self._cached):
+                path = self._blob_dir / digest
+                try:
+                    stat = path.stat()
+                except OSError:
+                    self._cached.discard(digest)
+                    continue
+                entries.append((stat.st_mtime, stat.st_size, digest))
+                total += stat.st_size
+            if total <= self.max_cache_bytes:
+                return
+            entries.sort()
+            for _mtime, size, digest in entries:
+                if total <= self.max_cache_bytes:
+                    break
+                if digest == keep:
+                    continue
+                try:
+                    (self._blob_dir / digest).unlink()
+                except OSError:
+                    continue
+                self._cached.discard(digest)
+                total -= size
 
     def _load_or_create_key(self) -> X25519PrivateKey:
         path = self.cache_dir / "peer_key.pem"
@@ -459,15 +508,19 @@ class PeerNode:
         digest = content_hash.lower() if content_hash else _sha256_file(source)
         if not _valid_hash(digest):
             raise ValueError("content_hash must be a SHA-256 hex digest")
+        size = source.stat().st_size
+        if self.max_cache_bytes is not None and size > self.max_cache_bytes:
+            raise ValueError("file exceeds max_cache_bytes")
         if content_hash and _sha256_file(source) != digest:
             raise ValueError("content hash does not match file")
         destination = self._blob_dir / digest
         if (
             destination.exists()
-            and destination.stat().st_size == source.stat().st_size
+            and destination.stat().st_size == size
             and _sha256_file(destination) == digest
         ):
             os.chmod(destination, 0o600)
+            os.utime(destination, None)
             with self._cache_lock:
                 self._cached.add(digest)
         else:
@@ -484,6 +537,7 @@ class PeerNode:
             os.replace(tmp, destination)
             with self._cache_lock:
                 self._cached.add(digest)
+        self._evict_cache(keep=digest)
         if self.peer_id is not None:
             with contextlib.suppress(Exception):
                 self._advertise()

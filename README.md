@@ -175,6 +175,20 @@ result = client.p2p_download_share(
 - 每片都按服务器 manifest 的 SHA-256 校验，最终校验整文件哈希；P2P 数据使用 AES-256-GCM。
 - 支持断点续传：临时文件为 `<destination>.p2p-part`，状态为 `<destination>.p2p.json`。
 - 无 NAT 穿透：peer 需公网可达/端口映射/同局域网，否则自动回退服务器。
+- `PeerNode(max_cache_bytes=10 << 30)` 可启用 LRU 缓存上限；上传分片会刷新最近使用时间。
+- 常驻缓存节点可直接运行：
+
+```bash
+python -m png123.peer \
+  --base-url https://storage.example \
+  --token "$PNG123_TOKEN" \
+  --cache-dir ./cache \
+  --listen 0.0.0.0:9443 \
+  --public-endpoint http://192.0.2.10:9443 \
+  --max-cache-bytes 10737418240 \
+  --seed report.pdf
+```
+
 - 异步客户端：`await client.p2p_download(...)`，内部在线程中执行磁盘与 peer HTTP 操作。
 
 ## 分片 / 断点续传

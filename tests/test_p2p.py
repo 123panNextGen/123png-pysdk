@@ -414,3 +414,55 @@ def test_share_fallback_uses_one_server_request(tmp_path: Path) -> None:
     )
     assert destination.read_bytes() == content
     assert result.bytes_from_server == len(content)
+
+
+def test_peer_cache_eviction(tmp_path: Path) -> None:
+    node = PeerNode(
+        "https://api.test",
+        "pnk_test",
+        cache_dir=tmp_path / "cache",
+        max_cache_bytes=10,
+        client=Client("https://api.test", trust_env=False),
+    )
+    first = tmp_path / "first.bin"
+    first.write_bytes(b"12345678")
+    second = tmp_path / "second.bin"
+    second.write_bytes(b"abcdefgh")
+    _ = node.cache_file(first)
+    time.sleep(0.01)
+    _ = node.cache_file(second)
+    assert node.cached_bytes <= 10
+    assert len(node.cached_hashes) == 1
+    too_big = tmp_path / "too-big.bin"
+    too_big.write_bytes(b"x" * 11)
+    with pytest.raises(ValueError):
+        _ = node.cache_file(too_big)
+
+
+def test_peer_cli_parser() -> None:
+    from png123.peer import _parse_listen, build_parser
+
+    parser = build_parser()
+    args = parser.parse_args(
+        [
+            "--base-url",
+            "https://api.test",
+            "--token",
+            "pnk_test",
+            "--cache-dir",
+            "/tmp/cache",
+            "--listen",
+            "0.0.0.0:9443",
+            "--seed",
+            "a.bin",
+            "--seed",
+            "b.bin",
+        ]
+    )
+    assert args.listen == ("0.0.0.0", 9443)
+    assert args.seed == ["a.bin", "b.bin"]
+    assert _parse_listen("127.0.0.1:0") == ("127.0.0.1", 0)
+    import argparse
+
+    with pytest.raises(argparse.ArgumentTypeError):
+        _parse_listen("bad")
