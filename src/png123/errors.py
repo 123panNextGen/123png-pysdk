@@ -40,6 +40,14 @@ class APIError(Exception):
         return self.status_code == 409
 
 
+class P2PError(Exception):
+    """A peer-to-peer download failed or no usable peers were available."""
+
+
+class P2PIntegrityError(P2PError):
+    """A peer or fallback response failed manifest/hash verification."""
+
+
 class NotModifiedError(APIError):
     """Raised by streaming downloads when ``If-None-Match`` matched."""
 

@@ -66,6 +66,27 @@
 | `download_share_to(token, destination, ...)` | 流式写入本地文件 |
 | `head_share(token, ...)` | `HEAD /api/v1/shares/{token}/content`（公开） |
 
+## P2P
+
+需要服务端 `P2P_ENABLED=true`；P2P 额外依赖 `cryptography`（`pip install "123png-pysdk[p2p]"`）。
+
+| SDK 方法 | HTTP 接口 / 说明 |
+| --- | --- |
+| `register_peer(name, endpoint, public_key, cached_hashes)` | `POST /api/v1/p2p/peers` |
+| `update_peer(peer_id, name, endpoint, public_key, cached_hashes)` | `PUT /api/v1/p2p/peers/{id}` |
+| `list_peers(limit=100)` | `GET /api/v1/p2p/peers` |
+| `delete_peer(peer_id)` | `DELETE /api/v1/p2p/peers/{id}` |
+| `get_p2p_manifest(file_id)` | `GET /api/v1/files/{id}/p2p` |
+| `get_share_p2p_manifest(token)` | `GET /api/v1/shares/{token}/p2p` |
+| `p2p_download(file_id, destination, ...)` | 直连 peer + 服务器回退 |
+| `p2p_download_share(token, destination, ...)` | 分享 P2P + 服务器回退 |
+
+`p2p_download` 返回 `P2PDownloadResult`（`bytes_from_peers`、
+`bytes_from_server`、`chunks_from_*`、`peers_used`、`resumed_chunks`）。
+默认 `allow_private_peers=False`，会拒绝回环/私网/链路本地/保留地址；
+本地/局域网测试需显式设为 `True`。`PeerNode` 位于 `png123.p2p`，不在
+包顶层导入，以避免未安装 `cryptography` 时影响普通客户端。
+
 ## 分片上传
 
 | SDK 方法 | HTTP 接口 |
@@ -87,4 +108,5 @@
 `File`、`Page[T]`、`UploadSession`、`UploadPart`、`Share`、
 `ShareCreateResult`、`User`、`Session`、`AuthResult`、`APIKey`、
 `APIKeyCreateResult`、`Whoami`、`Health`、`BlobProbe`、
-`BatchDeleteResult`、`BatchRestoreResult`、`ContentInfo`。
+`BatchDeleteResult`、`BatchRestoreResult`、`ContentInfo`、`P2PManifest`、
+`P2PPeer`、`P2PPeerRegistration`、`P2PPeerRoute`、`P2PDownloadResult`。

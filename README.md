@@ -6,6 +6,7 @@
 - 支持 API Key 与登录会话；登录/注册后自动保存 token
 - 流式上传、Range/流式下载、分享链接、回收站与批量操作
 - 可恢复的分片上传，自动跳过已上传分片
+- 可选 P2P 直连下载：`PeerNode` 缓存节点、分片校验、AES-GCM 加密、断点续传与服务器回退
 - 类型化数据模型与结构化 `APIError`
 - 支持 Python 3.11+，使用 `uv` 管理依赖，`ruff` 格式化/检查，`ty` 类型检查，`pytest` 测试
 
@@ -13,6 +14,9 @@
 
 ```bash
 uv add 123png-pysdk
+
+# P2P 支持需要 cryptography 可选依赖
+uv add "123png-pysdk[p2p]"
 ```
 
 在本仓库开发：
@@ -123,6 +127,56 @@ print(info.content_length, info.etag)
 `download_file` 则返回 `None`。公开分享下载使用 `open_share`、
 `download_share`、`download_share_to`、`head_share`，不需要凭证。
 
+## P2P 直连下载
+
+P2P 默认关闭，服务端需设置 `P2P_ENABLED=true` 与 `P2P_SIGNING_KEY`。
+客户端安装 `[p2p]` 额外依赖后，先启动一个缓存节点，再从其他设备下载：
+
+```python
+from png123 import Client
+from png123.p2p import PeerNode
+
+base = "http://127.0.0.1:8080"
+token = "pnk_..."
+
+# 本机作为 peer：缓存目录含明文文件，请使用 0700 权限/全盘加密。
+with PeerNode(
+    base,
+    token,
+    cache_dir="./png123-cache",
+    name="laptop",
+    listen_host="127.0.0.1",  # 局域网可监听 0.0.0.0 并配置端口映射
+    public_endpoint=None,  # 公网可达 URL，例如 https://peer.example:9443
+) as peer:
+    peer.cache_file("report.pdf")  # 自动计算 SHA-256 并声明缓存
+
+with Client(base, token=token) as client:
+    result = client.p2p_download(
+        file.id,
+        "copy.pdf",
+        allow_private_peers=True,  # 本地/局域网测试；公网默认拒绝私网地址
+        max_parallel=4,
+        fallback=True,  # peer 不可用时按分片回退服务器
+    )
+    print(result.bytes_from_peers, result.bytes_from_server)
+```
+
+公开分享：
+
+```python
+result = client.p2p_download_share(
+    share.token,
+    "shared.pdf",
+    allow_private_peers=True,
+)
+```
+
+- 服务器只返回同一用户 peer；公共分享 P2P 需服务端 `P2P_SHARE_ENABLED=true`（默认关闭，避免暴露 peer 地址）。
+- 每片都按服务器 manifest 的 SHA-256 校验，最终校验整文件哈希；P2P 数据使用 AES-256-GCM。
+- 支持断点续传：临时文件为 `<destination>.p2p-part`，状态为 `<destination>.p2p.json`。
+- 无 NAT 穿透：peer 需公网可达/端口映射/同局域网，否则自动回退服务器。
+- 异步客户端：`await client.p2p_download(...)`，内部在线程中执行磁盘与 peer HTTP 操作。
+
 ## 分片 / 断点续传
 
 ```python
@@ -207,6 +261,7 @@ except APIError as exc:
         ...
 ```
 
+P2P 失败抛出 `P2PError`，校验失败抛出其子类 `P2PIntegrityError`。
 网络/超时错误沿用 `httpx` 异常（如 `httpx.TimeoutException`、
 `httpx.TransportError`）。可选 `max_retries` 仅重试幂等方法
 （`GET`/`HEAD`/`OPTIONS`/`PUT`/`DELETE`）的 `429`/`5xx` 响应，

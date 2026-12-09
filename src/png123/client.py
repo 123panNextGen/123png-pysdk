@@ -36,6 +36,10 @@ from .models import (
     ContentInfo,
     File,
     Health,
+    P2PDownloadResult,
+    P2PManifest,
+    P2PPeer,
+    P2PPeerRegistration,
     Page,
     Share,
     ShareCreateResult,
@@ -96,6 +100,7 @@ class Client:
         self.token = token
         self.auth_style = auth_style
         self.auto_auth = auto_auth
+        self.trust_env = trust_env
         if max_retries < 0 or retry_backoff < 0:
             raise ValueError("max_retries and retry_backoff must not be negative")
         self.max_retries = max_retries
@@ -258,6 +263,134 @@ class Client:
         )
         raise_for_response(response)
         return User.from_dict(_dict(response))
+
+    # --- p2p --------------------------------------------------------------
+
+    def register_peer(
+        self,
+        name: str,
+        endpoint: str,
+        public_key: str,
+        cached_hashes: list[str],
+    ) -> P2PPeerRegistration:
+        """Register this device as a cached-content peer."""
+        response = self._request(
+            "POST",
+            "api/v1/p2p/peers",
+            json={
+                "name": name,
+                "endpoint": endpoint,
+                "public_key": public_key,
+                "cached_hashes": cached_hashes,
+            },
+        )
+        raise_for_response(response)
+        return P2PPeerRegistration.from_dict(_dict(response))
+
+    def update_peer(
+        self,
+        peer_id: UUID | str,
+        name: str,
+        endpoint: str,
+        public_key: str,
+        cached_hashes: list[str],
+    ) -> P2PPeerRegistration:
+        """Refresh a peer advertisement (heartbeat)."""
+        response = self._request(
+            "PUT",
+            f"api/v1/p2p/peers/{peer_id}",
+            json={
+                "name": name,
+                "endpoint": endpoint,
+                "public_key": public_key,
+                "cached_hashes": cached_hashes,
+            },
+        )
+        raise_for_response(response)
+        return P2PPeerRegistration.from_dict(_dict(response))
+
+    def list_peers(self, *, limit: int = 100) -> list[P2PPeer]:
+        payload = _dict(self._request("GET", "api/v1/p2p/peers", params={"limit": limit}))
+        return cast(list[P2PPeer], _items(payload, P2PPeer.from_dict))
+
+    def delete_peer(self, peer_id: UUID | str) -> None:
+        raise_for_response(self._request("DELETE", f"api/v1/p2p/peers/{peer_id}"))
+
+    def get_p2p_manifest(self, file_id: UUID | str) -> P2PManifest:
+        response = self._request("GET", f"api/v1/files/{file_id}/p2p")
+        raise_for_response(response)
+        return P2PManifest.from_dict(_dict(response))
+
+    def get_share_p2p_manifest(self, token: str) -> P2PManifest:
+        response = self._request("GET", f"api/v1/shares/{quote(token, safe='')}/p2p")
+        raise_for_response(response)
+        return P2PManifest.from_dict(_dict(response))
+
+    def p2p_download(
+        self,
+        file_id: UUID | str,
+        destination: str | Path,
+        *,
+        allow_private_peers: bool = False,
+        max_parallel: int = 4,
+        chunk_retries: int = 1,
+        fallback: bool = True,
+        progress: ProgressCallback | None = None,
+        peer: Any | None = None,
+    ) -> P2PDownloadResult:
+        """Download a file using direct peer transfer with server fallback.
+
+        Every chunk is verified against the manifest before it is written.
+        Peer content is AES-GCM encrypted in transit. Private/loopback peer
+        addresses are rejected unless ``allow_private_peers`` is true.
+        """
+        from .p2p import download_p2p
+
+        return download_p2p(
+            self,
+            file_id,
+            destination,
+            share_token=None,
+            allow_private_peers=allow_private_peers,
+            max_parallel=max_parallel,
+            chunk_retries=chunk_retries,
+            fallback=fallback,
+            progress=progress,
+            peer=peer,
+        )
+
+    def p2p_download_share(
+        self,
+        token: str,
+        destination: str | Path,
+        *,
+        allow_private_peers: bool = False,
+        max_parallel: int = 4,
+        chunk_retries: int = 1,
+        fallback: bool = True,
+        progress: ProgressCallback | None = None,
+        peer: Any | None = None,
+    ) -> P2PDownloadResult:
+        """P2P-assisted public share download.
+
+        The manifest consumes one share download when peers are available.
+        If direct transfer fails and ``fallback`` is true, the normal share
+        endpoint is used; this can consume a second download.
+        """
+        from .p2p import download_p2p
+
+        return download_p2p(
+            self,
+            None,
+            destination,
+            share_token=token,
+            allow_private_peers=allow_private_peers,
+            max_parallel=max_parallel,
+            chunk_retries=chunk_retries,
+            fallback=fallback,
+            progress=progress,
+            peer=peer,
+        )
 
     # --- files ------------------------------------------------------------
 

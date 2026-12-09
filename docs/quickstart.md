@@ -144,3 +144,38 @@ client = Client(
 
 只重试 `GET`/`HEAD`/`OPTIONS`/`PUT`/`DELETE`，不会自动重试 `POST`。
 `PUT` 的请求体必须是 bytes 才会重试，避免重复消费流式 body。
+
+
+## P2P 下载
+
+```bash
+uv add "123png-pysdk[p2p]"
+```
+
+```python
+from png123 import Client
+from png123.p2p import PeerNode
+
+with PeerNode(
+    base,
+    token,
+    cache_dir="./cache",
+    name="my-laptop",
+    listen_host="0.0.0.0",
+    public_endpoint="https://peer.example:9443",  # 或局域网 http URL
+) as peer:
+    peer.cache_file("already-downloaded.bin")  # 自动计算 SHA-256
+
+with Client(base, token=token) as client:
+    result = client.p2p_download(
+        file_id,
+        "downloaded.bin",
+        allow_private_peers=True,  # 本地/局域网显式允许；公网默认拦截私网
+        fallback=True,
+    )
+    print(result.bytes_from_peers, result.chunks_from_server)
+```
+
+P2P 的 manifest 和票据由服务端签发；客户端必须保留 manifest 校验。没有 peer、
+票据过期或校验失败时自动回退服务器 Range 下载。`PeerNode` 缓存目录是明文
+（0700/0600），需要静态加密时请使用全盘加密。

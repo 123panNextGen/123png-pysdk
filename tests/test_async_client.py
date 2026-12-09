@@ -231,3 +231,72 @@ async def test_async_streaming_error_body_is_parsed() -> None:
             _ = await client.download_share("shr_token")
         assert exc.value.status_code == 410
         assert exc.value.code == "gone"
+
+
+async def test_async_p2p_control_methods() -> None:
+    peer_id = "77777777-7777-4777-8777-777777777777"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/p2p/peers":
+            if request.method == "POST":
+                return json_response(
+                    request,
+                    status=201,
+                    payload={
+                        "peer": {
+                            "id": peer_id,
+                            "name": "laptop",
+                            "endpoint": "http://127.0.0.1:9000",
+                            "public_key": "A" * 43,
+                            "created_at": "2026-01-02T03:04:05Z",
+                            "last_seen_at": "2026-01-02T03:04:05Z",
+                            "expires_at": "2026-01-02T03:09:05Z",
+                            "cached_count": 1,
+                        },
+                        "server_public_key": "B" * 43,
+                        "server_key_id": "key1",
+                    },
+                )
+            return json_response(
+                request,
+                payload={
+                    "items": [
+                        {
+                            "id": peer_id,
+                            "name": "laptop",
+                            "endpoint": "http://127.0.0.1:9000",
+                            "public_key": "A" * 43,
+                            "created_at": "2026-01-02T03:04:05Z",
+                            "last_seen_at": "2026-01-02T03:04:05Z",
+                            "expires_at": "2026-01-02T03:09:05Z",
+                            "cached_count": 1,
+                        }
+                    ]
+                },
+            )
+        if request.url.path.endswith("/p2p"):
+            return json_response(
+                request,
+                payload={
+                    "file_id": str(FILE_ID),
+                    "hash": "a" * 64,
+                    "size": 8,
+                    "chunk_size": 4,
+                    "chunk_count": 2,
+                    "chunk_hashes": ["b" * 64, "c" * 64],
+                    "manifest_etag": "d" * 64,
+                    "peers": [],
+                },
+            )
+        if request.method == "DELETE":
+            return httpx.Response(204, request=request)
+        return json_response(request, status=404)
+
+    async with async_client(handler) as client:
+        reg = await client.register_peer("laptop", "http://127.0.0.1:9000", "A" * 43, ["a" * 64])
+        assert reg.peer.id.hex == peer_id.replace("-", "")
+        peers = await client.list_peers()
+        assert peers[0].cached_count == 1
+        manifest = await client.get_p2p_manifest(FILE_ID)
+        assert manifest.chunk_count == 2
+        await client.delete_peer(peer_id)

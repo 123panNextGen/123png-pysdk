@@ -6,7 +6,7 @@ The package exposes synchronous :class:`Client` and asynchronous
 
 from .async_client import AsyncClient
 from .client import Client
-from .errors import APIError, NotModifiedError
+from .errors import APIError, NotModifiedError, P2PError, P2PIntegrityError
 from .models import (
     APIKey,
     APIKeyCreateResult,
@@ -17,6 +17,11 @@ from .models import (
     ContentInfo,
     File,
     Health,
+    P2PDownloadResult,
+    P2PManifest,
+    P2PPeer,
+    P2PPeerRegistration,
+    P2PPeerRoute,
     Page,
     Session,
     Share,
@@ -41,6 +46,13 @@ __all__ = [
     "File",
     "Health",
     "NotModifiedError",
+    "P2PDownloadResult",
+    "P2PError",
+    "P2PIntegrityError",
+    "P2PManifest",
+    "P2PPeer",
+    "P2PPeerRegistration",
+    "P2PPeerRoute",
     "Page",
     "Session",
     "Share",
@@ -51,4 +63,4 @@ __all__ = [
     "Whoami",
 ]
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

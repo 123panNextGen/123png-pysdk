@@ -410,3 +410,119 @@ class ContentInfo:
     content_range: str | None = None
     accept_ranges: str | None = None
     not_modified: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class P2PPeer:
+    """A device advertising cached content to the swarm."""
+
+    id: UUID
+    name: str
+    endpoint: str
+    public_key: str
+    created_at: datetime | None
+    last_seen_at: datetime | None
+    expires_at: datetime | None
+    cached_count: int = 0
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> P2PPeer:
+        return cls(
+            id=_required_uuid(data.get("id")),
+            name=_str(data.get("name")),
+            endpoint=_str(data.get("endpoint")),
+            public_key=_str(data.get("public_key")),
+            created_at=_dt(data.get("created_at")),
+            last_seen_at=_dt(data.get("last_seen_at")),
+            expires_at=_dt(data.get("expires_at")),
+            cached_count=_int(data.get("cached_count")),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class P2PPeerRegistration:
+    peer: P2PPeer
+    server_public_key: str
+    server_key_id: str
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> P2PPeerRegistration:
+        return cls(
+            peer=P2PPeer.from_dict(_mapping(data.get("peer"))),
+            server_public_key=_str(data.get("server_public_key")),
+            server_key_id=_str(data.get("server_key_id")),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class P2PPeerRoute:
+    peer_id: UUID
+    name: str
+    endpoint: str
+    ticket: str
+    key: str
+    expires_at: datetime | None
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> P2PPeerRoute:
+        return cls(
+            peer_id=_required_uuid(data.get("peer_id")),
+            name=_str(data.get("name")),
+            endpoint=_str(data.get("endpoint")),
+            ticket=_str(data.get("ticket")),
+            key=_str(data.get("key")),
+            expires_at=_dt(data.get("expires_at")),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class P2PManifest:
+    """Server-authoritative chunk map plus short-lived peer routes."""
+
+    file_id: UUID
+    hash: str
+    size: int
+    chunk_size: int
+    chunk_count: int
+    chunk_hashes: list[str]
+    manifest_etag: str
+    peers: list[P2PPeerRoute]
+    expires_at: datetime | None = None
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> P2PManifest:
+        raw_hashes = data.get("chunk_hashes")
+        hashes = (
+            [h for h in raw_hashes if isinstance(h, str)] if isinstance(raw_hashes, list) else []
+        )
+        raw_peers = data.get("peers")
+        peers = (
+            [P2PPeerRoute.from_dict(_mapping(p)) for p in raw_peers if isinstance(p, dict)]
+            if isinstance(raw_peers, list)
+            else []
+        )
+        return cls(
+            file_id=_required_uuid(data.get("file_id")),
+            hash=_str(data.get("hash")),
+            size=_int(data.get("size")),
+            chunk_size=_int(data.get("chunk_size")),
+            chunk_count=_int(data.get("chunk_count")),
+            chunk_hashes=hashes,
+            manifest_etag=_str(data.get("manifest_etag")),
+            peers=peers,
+            expires_at=_dt(data.get("expires_at")),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class P2PDownloadResult:
+    """Outcome of a P2P-assisted download."""
+
+    destination: str
+    size: int
+    bytes_from_peers: int
+    bytes_from_server: int
+    chunks_from_peers: int
+    chunks_from_server: int
+    peers_used: int
+    resumed_chunks: int = 0

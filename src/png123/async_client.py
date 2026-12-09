@@ -25,7 +25,7 @@ from ._common import (
     open_source,
     source_size,
 )
-from .errors import NotModifiedError, raise_for_response
+from .errors import APIError, NotModifiedError, raise_for_response
 from .models import (
     APIKey,
     APIKeyCreateResult,
@@ -36,6 +36,10 @@ from .models import (
     ContentInfo,
     File,
     Health,
+    P2PDownloadResult,
+    P2PManifest,
+    P2PPeer,
+    P2PPeerRegistration,
     Page,
     Share,
     ShareCreateResult,
@@ -99,6 +103,7 @@ class AsyncClient:
         self.token = token
         self.auth_style = auth_style
         self.auto_auth = auto_auth
+        self.trust_env = trust_env
         if max_retries < 0 or retry_backoff < 0:
             raise ValueError("max_retries and retry_backoff must not be negative")
         self.max_retries = max_retries
@@ -262,6 +267,204 @@ class AsyncClient:
         )
         raise_for_response(response)
         return User.from_dict(_dict(response))
+
+    # --- p2p --------------------------------------------------------------
+
+    async def register_peer(
+        self,
+        name: str,
+        endpoint: str,
+        public_key: str,
+        cached_hashes: list[str],
+    ) -> P2PPeerRegistration:
+        response = await self._request(
+            "POST",
+            "api/v1/p2p/peers",
+            json={
+                "name": name,
+                "endpoint": endpoint,
+                "public_key": public_key,
+                "cached_hashes": cached_hashes,
+            },
+        )
+        raise_for_response(response)
+        return P2PPeerRegistration.from_dict(_dict(response))
+
+    async def update_peer(
+        self,
+        peer_id: UUID | str,
+        name: str,
+        endpoint: str,
+        public_key: str,
+        cached_hashes: list[str],
+    ) -> P2PPeerRegistration:
+        response = await self._request(
+            "PUT",
+            f"api/v1/p2p/peers/{peer_id}",
+            json={
+                "name": name,
+                "endpoint": endpoint,
+                "public_key": public_key,
+                "cached_hashes": cached_hashes,
+            },
+        )
+        raise_for_response(response)
+        return P2PPeerRegistration.from_dict(_dict(response))
+
+    async def list_peers(self, *, limit: int = 100) -> list[P2PPeer]:
+        payload = _dict(await self._request("GET", "api/v1/p2p/peers", params={"limit": limit}))
+        return cast(list[P2PPeer], _items(payload, P2PPeer.from_dict))
+
+    async def delete_peer(self, peer_id: UUID | str) -> None:
+        raise_for_response(await self._request("DELETE", f"api/v1/p2p/peers/{peer_id}"))
+
+    async def get_p2p_manifest(self, file_id: UUID | str) -> P2PManifest:
+        response = await self._request("GET", f"api/v1/files/{file_id}/p2p")
+        raise_for_response(response)
+        return P2PManifest.from_dict(_dict(response))
+
+    async def get_share_p2p_manifest(self, token: str) -> P2PManifest:
+        response = await self._request("GET", f"api/v1/shares/{quote(token, safe='')}/p2p")
+        raise_for_response(response)
+        return P2PManifest.from_dict(_dict(response))
+
+    async def p2p_download(
+        self,
+        file_id: UUID | str,
+        destination: str | Path,
+        *,
+        allow_private_peers: bool = False,
+        max_parallel: int = 4,
+        chunk_retries: int = 1,
+        fallback: bool = True,
+        progress: ProgressCallback | None = None,
+        peer: Any | None = None,
+    ) -> P2PDownloadResult:
+        """P2P-assisted download.
+
+        The chunk engine performs disk I/O and peer HTTP requests in a worker
+        thread; use :meth:`p2p_download` from concurrent tasks as needed.
+        """
+        try:
+            manifest = await self.get_p2p_manifest(file_id)
+        except APIError as exc:
+            if fallback and exc.code == "p2p_disabled":
+                target = await asyncio.to_thread(lambda: Path(destination).expanduser())
+                await asyncio.to_thread(target.parent.mkdir, parents=True, exist_ok=True)
+                _ = await self.download_file_to(file_id, target)
+                size = await asyncio.to_thread(lambda: target.stat().st_size)
+                return P2PDownloadResult(
+                    destination=str(target),
+                    size=size,
+                    bytes_from_peers=0,
+                    bytes_from_server=size,
+                    chunks_from_peers=0,
+                    chunks_from_server=0,
+                    peers_used=0,
+                )
+            raise
+        return await self._run_p2p(
+            file_id,
+            None,
+            manifest,
+            destination,
+            allow_private_peers=allow_private_peers,
+            max_parallel=max_parallel,
+            chunk_retries=chunk_retries,
+            fallback=fallback,
+            progress=progress,
+            peer=peer,
+        )
+
+    async def p2p_download_share(
+        self,
+        token: str,
+        destination: str | Path,
+        *,
+        allow_private_peers: bool = False,
+        max_parallel: int = 4,
+        chunk_retries: int = 1,
+        fallback: bool = True,
+        progress: ProgressCallback | None = None,
+        peer: Any | None = None,
+    ) -> P2PDownloadResult:
+        try:
+            manifest = await self.get_share_p2p_manifest(token)
+        except APIError as exc:
+            if fallback and exc.code == "p2p_disabled":
+                target = await asyncio.to_thread(lambda: Path(destination).expanduser())
+                await asyncio.to_thread(target.parent.mkdir, parents=True, exist_ok=True)
+                _ = await self.download_share_to(token, target)
+                size = await asyncio.to_thread(lambda: target.stat().st_size)
+                return P2PDownloadResult(
+                    destination=str(target),
+                    size=size,
+                    bytes_from_peers=0,
+                    bytes_from_server=size,
+                    chunks_from_peers=0,
+                    chunks_from_server=0,
+                    peers_used=0,
+                )
+            raise
+        return await self._run_p2p(
+            None,
+            token,
+            manifest,
+            destination,
+            allow_private_peers=allow_private_peers,
+            max_parallel=max_parallel,
+            chunk_retries=chunk_retries,
+            fallback=fallback,
+            progress=progress,
+            peer=peer,
+        )
+
+    async def _run_p2p(
+        self,
+        file_id: UUID | str | None,
+        share_token: str | None,
+        manifest: P2PManifest,
+        destination: str | Path,
+        *,
+        allow_private_peers: bool,
+        max_parallel: int,
+        chunk_retries: int,
+        fallback: bool,
+        progress: ProgressCallback | None,
+        peer: Any | None,
+    ) -> P2PDownloadResult:
+        from .client import Client
+        from .p2p import download_p2p_manifest
+
+        token = self.token
+        auth_style = self.auth_style
+        trust_env = self.trust_env
+
+        def run() -> P2PDownloadResult:
+            sync = Client(
+                self.base_url,
+                token=token,
+                auth_style=auth_style,
+                trust_env=trust_env,
+            )
+            try:
+                return download_p2p_manifest(
+                    sync,
+                    file_id,
+                    destination,
+                    share_token=share_token,
+                    manifest=manifest,
+                    allow_private_peers=allow_private_peers,
+                    max_parallel=max_parallel,
+                    chunk_retries=chunk_retries,
+                    fallback=fallback,
+                    progress=progress,
+                    peer=peer,
+                )
+            finally:
+                sync.close()
+
+        return await asyncio.to_thread(run)
 
     # --- files ------------------------------------------------------------
 
