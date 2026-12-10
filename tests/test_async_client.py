@@ -350,3 +350,37 @@ async def test_async_share_password() -> None:
         assert await client.download_share(created.token, password="secret123") == b"protected"
         manifest = await client.get_share_p2p_manifest(created.token, password="secret123")
         assert manifest.chunk_count == 3
+
+
+async def test_async_login_session_management() -> None:
+    session_id = "88888888-8888-4888-8888-888888888888"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/me/sessions" and request.method == "GET":
+            return json_response(
+                request,
+                payload={
+                    "items": [
+                        {
+                            "id": session_id,
+                            "created_at": "2026-01-02T03:04:05Z",
+                            "expires_at": "2026-01-02T04:04:05Z",
+                            "last_seen_at": None,
+                            "user_agent": "pytest",
+                            "remote_addr": "127.0.0.1",
+                            "current": True,
+                        }
+                    ]
+                },
+            )
+        if request.url.path == "/api/v1/me/sessions" and request.method == "DELETE":
+            return json_response(request, payload={"revoked": 1})
+        if request.url.path == f"/api/v1/me/sessions/{session_id}":
+            return httpx.Response(204, request=request)
+        return json_response(request, status=404)
+
+    async with async_client(handler) as client:
+        sessions = await client.list_sessions()
+        assert sessions[0].id.hex == session_id.replace("-", "")
+        await client.revoke_session(session_id)
+        assert await client.revoke_other_sessions() == 1

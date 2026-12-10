@@ -464,3 +464,39 @@ def test_share_password_and_p2p_manifest(make_client: Any) -> None:
     manifest = client.get_share_p2p_manifest(created.token, password="secret123")
     assert manifest.chunk_count == 3
     _ = seen
+
+
+def test_login_session_management(make_client: Any) -> None:
+    session_id = "88888888-8888-4888-8888-888888888888"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/me/sessions" and request.method == "GET":
+            return json_response(
+                request,
+                payload={
+                    "items": [
+                        {
+                            "id": session_id,
+                            "created_at": NOW,
+                            "expires_at": NOW,
+                            "last_seen_at": NOW,
+                            "user_agent": "pytest",
+                            "remote_addr": "127.0.0.1",
+                            "current": True,
+                        }
+                    ]
+                },
+            )
+        if request.url.path == "/api/v1/me/sessions" and request.method == "DELETE":
+            return json_response(request, payload={"revoked": 2})
+        if request.url.path == f"/api/v1/me/sessions/{session_id}":
+            return httpx.Response(204, request=request)
+        return json_response(request, status=404)
+
+    client = make_client(handler)
+    sessions = client.list_sessions()
+    assert len(sessions) == 1
+    assert sessions[0].current is True
+    assert sessions[0].user_agent == "pytest"
+    client.revoke_session(session_id)
+    assert client.revoke_other_sessions() == 2

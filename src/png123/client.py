@@ -36,6 +36,7 @@ from .models import (
     ContentInfo,
     File,
     Health,
+    LoginSession,
     P2PDownloadResult,
     P2PManifest,
     P2PPeer,
@@ -242,6 +243,20 @@ class Client:
 
     def revoke_api_key(self, key_id: UUID | str) -> None:
         raise_for_response(self._request("DELETE", f"api/v1/me/api-keys/{key_id}"))
+
+    # --- login sessions ---------------------------------------------------
+
+    def list_sessions(self, *, limit: int = 100) -> list[LoginSession]:
+        payload = _dict(self._request("GET", "api/v1/me/sessions", params={"limit": limit}))
+        return cast(list[LoginSession], _items(payload, LoginSession.from_dict))
+
+    def revoke_session(self, session_id: UUID | str) -> None:
+        raise_for_response(self._request("DELETE", f"api/v1/me/sessions/{session_id}"))
+
+    def revoke_other_sessions(self) -> int:
+        payload = _dict(self._request("DELETE", "api/v1/me/sessions"))
+        value = payload.get("revoked")
+        return value if isinstance(value, int) else 0
 
     # --- admin ------------------------------------------------------------
 

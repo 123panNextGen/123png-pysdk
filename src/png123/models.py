@@ -528,3 +528,28 @@ class P2PDownloadResult:
     chunks_from_server: int
     peers_used: int
     resumed_chunks: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class LoginSession:
+    """An active login session visible to its owner."""
+
+    id: UUID
+    created_at: datetime | None
+    expires_at: datetime | None
+    last_seen_at: datetime | None
+    user_agent: str
+    remote_addr: str
+    current: bool
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> LoginSession:
+        return cls(
+            id=_required_uuid(data.get("id")),
+            created_at=_dt(data.get("created_at")),
+            expires_at=_dt(data.get("expires_at")),
+            last_seen_at=_dt(data.get("last_seen_at")),
+            user_agent=_str(data.get("user_agent")),
+            remote_addr=_str(data.get("remote_addr")),
+            current=_bool(data.get("current")),
+        )

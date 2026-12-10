@@ -85,6 +85,16 @@ client = Client(base, token="pnk_...", max_retries=2, retry_backoff=0.25)
 `auto_auth=True`（默认）时，`login()`/`register()` 会自动更新
 `client.token`。调用 `client.set_token(None)` 或 `client.logout()` 可清除。
 
+会话管理：
+
+```python
+for session in client.list_sessions():
+    print(session.id, session.user_agent, session.current)
+
+client.revoke_session(session_id)
+client.revoke_other_sessions()  # 保留当前会话，撤销其他设备
+```
+
 ## 上传
 
 ```python

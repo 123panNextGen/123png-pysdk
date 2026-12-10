@@ -26,6 +26,9 @@
 | `revoke_api_key(key_id)` | `DELETE /api/v1/me/api-keys/{id}` |
 | `list_users(limit=100)` | `GET /api/v1/admin/users` |
 | `update_user(user_id, status=None, is_admin=None)` | `PATCH /api/v1/admin/users/{id}` |
+| `list_sessions(limit=100)` | `GET /api/v1/me/sessions` |
+| `revoke_session(session_id)` | `DELETE /api/v1/me/sessions/{id}` |
+| `revoke_other_sessions()` | `DELETE /api/v1/me/sessions` |
 
 `register`/`login` 默认会更新 `client.token`。轮换 Key 时省略
 `expires_in_seconds` 表示沿用旧 Key 的到期策略；显式 `0` 表示永不过期。
@@ -115,6 +118,6 @@
 
 `File`、`Page[T]`、`UploadSession`、`UploadPart`、`Share`、
 `ShareCreateResult`、`User`、`Session`、`AuthResult`、`APIKey`、
-`APIKeyCreateResult`、`Whoami`、`Health`、`BlobProbe`、
+`APIKeyCreateResult`、`Whoami`、`Health`、`LoginSession`、`BlobProbe`、
 `BatchDeleteResult`、`BatchRestoreResult`、`ContentInfo`、`P2PManifest`、
 `P2PPeer`、`P2PPeerRegistration`、`P2PPeerRoute`、`P2PDownloadResult`。
