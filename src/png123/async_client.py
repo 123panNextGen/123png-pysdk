@@ -323,8 +323,13 @@ class AsyncClient:
         raise_for_response(response)
         return P2PManifest.from_dict(_dict(response))
 
-    async def get_share_p2p_manifest(self, token: str) -> P2PManifest:
-        response = await self._request("GET", f"api/v1/shares/{quote(token, safe='')}/p2p")
+    async def get_share_p2p_manifest(
+        self, token: str, *, password: str | None = None
+    ) -> P2PManifest:
+        headers = {"X-Share-Password": password} if password is not None else None
+        response = await self._request(
+            "GET", f"api/v1/shares/{quote(token, safe='')}/p2p", headers=headers
+        )
         raise_for_response(response)
         return P2PManifest.from_dict(_dict(response))
 
@@ -368,6 +373,7 @@ class AsyncClient:
             None,
             manifest,
             destination,
+            share_password=None,
             allow_private_peers=allow_private_peers,
             max_parallel=max_parallel,
             chunk_retries=chunk_retries,
@@ -387,14 +393,15 @@ class AsyncClient:
         fallback: bool = True,
         progress: ProgressCallback | None = None,
         peer: Any | None = None,
+        password: str | None = None,
     ) -> P2PDownloadResult:
         try:
-            manifest = await self.get_share_p2p_manifest(token)
+            manifest = await self.get_share_p2p_manifest(token, password=password)
         except APIError as exc:
             if fallback and exc.code == "p2p_disabled":
                 target = await asyncio.to_thread(lambda: Path(destination).expanduser())
                 await asyncio.to_thread(target.parent.mkdir, parents=True, exist_ok=True)
-                _ = await self.download_share_to(token, target)
+                _ = await self.download_share_to(token, target, password=password)
                 size = await asyncio.to_thread(lambda: target.stat().st_size)
                 return P2PDownloadResult(
                     destination=str(target),
@@ -411,6 +418,7 @@ class AsyncClient:
             token,
             manifest,
             destination,
+            share_password=password,
             allow_private_peers=allow_private_peers,
             max_parallel=max_parallel,
             chunk_retries=chunk_retries,
@@ -426,6 +434,7 @@ class AsyncClient:
         manifest: P2PManifest,
         destination: str | Path,
         *,
+        share_password: str | None,
         allow_private_peers: bool,
         max_parallel: int,
         chunk_retries: int,
@@ -453,6 +462,7 @@ class AsyncClient:
                     file_id,
                     destination,
                     share_token=share_token,
+                    share_password=share_password,
                     manifest=manifest,
                     allow_private_peers=allow_private_peers,
                     max_parallel=max_parallel,
@@ -601,9 +611,15 @@ class AsyncClient:
         if_none_match: str | None = None,
         if_range: str | None = None,
         chunk_size: int = 1 << 20,
+        password: str | None = None,
     ) -> AsyncGenerator[AsyncIterator[bytes], None]:
         headers = clean_params(
-            Range=byte_range, **{"If-None-Match": if_none_match, "If-Range": if_range}
+            Range=byte_range,
+            **{
+                "If-None-Match": if_none_match,
+                "If-Range": if_range,
+                "X-Share-Password": password,
+            },
         )
         async with self._http.stream(
             "GET",
@@ -697,8 +713,13 @@ class AsyncClient:
         *,
         expires_in_seconds: int | None = None,
         max_downloads: int = 0,
+        password: str | None = None,
     ) -> ShareCreateResult:
-        body = clean_json(expires_in_seconds=expires_in_seconds, max_downloads=max_downloads)
+        body = clean_json(
+            expires_in_seconds=expires_in_seconds,
+            max_downloads=max_downloads,
+            password=password,
+        )
         response = await self._request("POST", f"api/v1/files/{file_id}/shares", json=body)
         raise_for_response(response)
         return ShareCreateResult.from_dict(_dict(response))
@@ -730,9 +751,15 @@ class AsyncClient:
         if_none_match: str | None = None,
         if_range: str | None = None,
         chunk_size: int = 1 << 20,
+        password: str | None = None,
     ) -> AsyncGenerator[AsyncIterator[bytes], None]:
         headers = clean_params(
-            Range=byte_range, **{"If-None-Match": if_none_match, "If-Range": if_range}
+            Range=byte_range,
+            **{
+                "If-None-Match": if_none_match,
+                "If-Range": if_range,
+                "X-Share-Password": password,
+            },
         )
         async with self._http.stream(
             "GET", self._share_content_path(token), headers=headers
@@ -752,6 +779,7 @@ class AsyncClient:
         if_none_match: str | None = None,
         if_range: str | None = None,
         chunk_size: int = 1 << 20,
+        password: str | None = None,
     ) -> bytes | None:
         try:
             async with self.open_share(
@@ -760,6 +788,7 @@ class AsyncClient:
                 if_none_match=if_none_match,
                 if_range=if_range,
                 chunk_size=chunk_size,
+                password=password,
             ) as chunks:
                 return b"".join([chunk async for chunk in chunks])
         except NotModifiedError:
@@ -772,10 +801,11 @@ class AsyncClient:
         *,
         byte_range: str | None = None,
         chunk_size: int = 1 << 20,
+        password: str | None = None,
     ) -> bool:
         try:
             async with self.open_share(
-                token, byte_range=byte_range, chunk_size=chunk_size
+                token, byte_range=byte_range, chunk_size=chunk_size, password=password
             ) as chunks:
                 handle = cast(BinaryIO, await asyncio.to_thread(Path(destination).open, "wb"))
                 try:
@@ -793,8 +823,11 @@ class AsyncClient:
         *,
         byte_range: str | None = None,
         if_none_match: str | None = None,
+        password: str | None = None,
     ) -> ContentInfo:
-        headers = clean_params(Range=byte_range, **{"If-None-Match": if_none_match})
+        headers = clean_params(
+            Range=byte_range, **{"If-None-Match": if_none_match, "X-Share-Password": password}
+        )
         response = await self._http.head(self._share_content_path(token), headers=headers)
         if response.status_code == 304:
             return ContentInfo(status_code=304, not_modified=True)

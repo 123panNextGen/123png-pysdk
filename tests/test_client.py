@@ -397,3 +397,70 @@ def test_streaming_error_body_is_parsed(make_client: Any) -> None:
     assert exc.value.status_code == 410
     assert exc.value.code == "gone"
     assert exc.value.request_id == "req-gone"
+
+
+def test_share_password_and_p2p_manifest(make_client: Any) -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == f"/api/v1/files/{FILE_ID}/shares":
+            body = json.loads(request.content)
+            assert body["password"] == "secret123"
+            return json_response(
+                request,
+                status=201,
+                payload={
+                    "share": {
+                        "id": str(SHARE_ID),
+                        "file_id": str(FILE_ID),
+                        "token_prefix": "shr_ab",
+                        "max_downloads": 1,
+                        "download_count": 0,
+                        "password_protected": True,
+                        "created_at": NOW,
+                        "active": True,
+                    },
+                    "token": "shr_token",
+                    "url": "/api/v1/shares/shr_token/content",
+                },
+            )
+        if request.url.path == "/api/v1/shares/shr_token/content":
+            if request.headers.get("X-Share-Password") != "secret123":
+                return json_response(
+                    request,
+                    status=401,
+                    payload={"error": {"code": "share_password_required", "message": "password"}},
+                )
+            return httpx.Response(200, content=b"protected", request=request)
+        if request.url.path == "/api/v1/shares/shr_token/p2p":
+            assert request.headers.get("X-Share-Password") == "secret123"
+            return json_response(
+                request,
+                payload={
+                    "file_id": str(FILE_ID),
+                    "hash": "a" * 64,
+                    "size": 9,
+                    "chunk_size": 4,
+                    "chunk_count": 3,
+                    "chunk_hashes": ["b" * 64, "c" * 64, "d" * 64],
+                    "manifest_etag": "e" * 64,
+                    "peers": [],
+                },
+            )
+        return json_response(request, status=404)
+
+    client = make_client(handler)
+    created = client.create_share(FILE_ID, max_downloads=1, password="secret123")
+    assert created.share.password_protected is True
+    with pytest.raises(APIError) as exc:
+        _ = client.download_share(created.token)
+    assert exc.value.code == "share_password_required"
+    assert client.download_share(created.token, password="secret123") == b"protected"
+    with client.open_share(created.token, password="secret123") as chunks:
+        assert b"".join(chunks) == b"protected"
+    info = client.head_share(created.token, password="secret123")
+    assert info.content_length is None or info.content_length == 9
+    manifest = client.get_share_p2p_manifest(created.token, password="secret123")
+    assert manifest.chunk_count == 3
+    _ = seen

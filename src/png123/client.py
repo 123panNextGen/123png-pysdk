@@ -321,8 +321,11 @@ class Client:
         raise_for_response(response)
         return P2PManifest.from_dict(_dict(response))
 
-    def get_share_p2p_manifest(self, token: str) -> P2PManifest:
-        response = self._request("GET", f"api/v1/shares/{quote(token, safe='')}/p2p")
+    def get_share_p2p_manifest(self, token: str, *, password: str | None = None) -> P2PManifest:
+        headers = {"X-Share-Password": password} if password is not None else None
+        response = self._request(
+            "GET", f"api/v1/shares/{quote(token, safe='')}/p2p", headers=headers
+        )
         raise_for_response(response)
         return P2PManifest.from_dict(_dict(response))
 
@@ -351,6 +354,7 @@ class Client:
             file_id,
             destination,
             share_token=None,
+            share_password=None,
             allow_private_peers=allow_private_peers,
             max_parallel=max_parallel,
             chunk_retries=chunk_retries,
@@ -370,6 +374,7 @@ class Client:
         fallback: bool = True,
         progress: ProgressCallback | None = None,
         peer: Any | None = None,
+        password: str | None = None,
     ) -> P2PDownloadResult:
         """P2P-assisted public share download.
 
@@ -384,6 +389,7 @@ class Client:
             None,
             destination,
             share_token=token,
+            share_password=password,
             allow_private_peers=allow_private_peers,
             max_parallel=max_parallel,
             chunk_retries=chunk_retries,
@@ -615,8 +621,13 @@ class Client:
         *,
         expires_in_seconds: int | None = None,
         max_downloads: int = 0,
+        password: str | None = None,
     ) -> ShareCreateResult:
-        body = clean_json(expires_in_seconds=expires_in_seconds, max_downloads=max_downloads)
+        body = clean_json(
+            expires_in_seconds=expires_in_seconds,
+            max_downloads=max_downloads,
+            password=password,
+        )
         response = self._request("POST", f"api/v1/files/{file_id}/shares", json=body)
         raise_for_response(response)
         return ShareCreateResult.from_dict(_dict(response))
@@ -646,9 +657,15 @@ class Client:
         if_none_match: str | None = None,
         if_range: str | None = None,
         chunk_size: int = 1 << 20,
+        password: str | None = None,
     ) -> Generator[Iterator[bytes], None, None]:
         headers = clean_params(
-            Range=byte_range, **{"If-None-Match": if_none_match, "If-Range": if_range}
+            Range=byte_range,
+            **{
+                "If-None-Match": if_none_match,
+                "If-Range": if_range,
+                "X-Share-Password": password,
+            },
         )
         with self._http.stream("GET", self._share_content_path(token), headers=headers) as response:
             if response.status_code == 304:
@@ -666,6 +683,7 @@ class Client:
         if_none_match: str | None = None,
         if_range: str | None = None,
         chunk_size: int = 1 << 20,
+        password: str | None = None,
     ) -> bytes | None:
         try:
             with self.open_share(
@@ -674,6 +692,7 @@ class Client:
                 if_none_match=if_none_match,
                 if_range=if_range,
                 chunk_size=chunk_size,
+                password=password,
             ) as chunks:
                 return b"".join(chunks)
         except NotModifiedError:
@@ -686,10 +705,13 @@ class Client:
         *,
         byte_range: str | None = None,
         chunk_size: int = 1 << 20,
+        password: str | None = None,
     ) -> bool:
         try:
             with (
-                self.open_share(token, byte_range=byte_range, chunk_size=chunk_size) as chunks,
+                self.open_share(
+                    token, byte_range=byte_range, chunk_size=chunk_size, password=password
+                ) as chunks,
                 Path(destination).open("wb") as handle,
             ):
                 for chunk in chunks:
@@ -704,8 +726,11 @@ class Client:
         *,
         byte_range: str | None = None,
         if_none_match: str | None = None,
+        password: str | None = None,
     ) -> ContentInfo:
-        headers = clean_params(Range=byte_range, **{"If-None-Match": if_none_match})
+        headers = clean_params(
+            Range=byte_range, **{"If-None-Match": if_none_match, "X-Share-Password": password}
+        )
         response = self._http.head(self._share_content_path(token), headers=headers)
         if response.status_code == 304:
             return ContentInfo(status_code=304, not_modified=True)

@@ -50,6 +50,8 @@
 | `download_file_to(file_id, destination, ...)` | 流式写入本地文件 |
 | `head_file(file_id, ...)` | `HEAD /api/v1/files/{id}/content` |
 
+密码保护的分享必须通过 `X-Share-Password` 请求头传密码；SDK 的 `password` 参数负责设置该头，不会把密码放进 URL。`Share.password_protected` 表示是否启用密码。
+
 `upload_file` 的 `source` 支持 `bytes`、路径或可读二进制文件对象。下载支持
 `byte_range`、`if_none_match`、`if_range`；`download_file` 在 304 时返回
 `None`，`open_file` 抛出 `NotModifiedError`。
@@ -58,13 +60,15 @@
 
 | SDK 方法 | HTTP 接口 |
 | --- | --- |
-| `create_share(file_id, expires_in_seconds=None, max_downloads=0)` | `POST /api/v1/files/{id}/shares` |
+| `create_share(file_id, expires_in_seconds=None, max_downloads=0, password=None)` | `POST /api/v1/files/{id}/shares` |
 | `list_shares(file_id=None, limit=100)` | `GET /api/v1/shares` |
 | `revoke_share(share_id)` | `DELETE /api/v1/shares/{id}` |
-| `open_share(token, ...)` | `GET /api/v1/shares/{token}/content`（公开） |
-| `download_share(token, ...)` | 缓冲式公开下载 |
-| `download_share_to(token, destination, ...)` | 流式写入本地文件 |
-| `head_share(token, ...)` | `HEAD /api/v1/shares/{token}/content`（公开） |
+| `open_share(token, ..., password=None)` | `GET /api/v1/shares/{token}/content`（公开） |
+| `download_share(token, ..., password=None)` | 缓冲式公开下载 |
+| `download_share_to(token, destination, ..., password=None)` | 流式写入本地文件 |
+| `head_share(token, ..., password=None)` | `HEAD /api/v1/shares/{token}/content`（公开） |
+| `get_share_p2p_manifest(token, password=None)` | `GET /api/v1/shares/{token}/p2p`（公开） |
+| `p2p_download_share(token, destination, ..., password=None)` | 分享 P2P 下载 |
 
 ## P2P
 
@@ -77,9 +81,9 @@
 | `list_peers(limit=100)` | `GET /api/v1/p2p/peers` |
 | `delete_peer(peer_id)` | `DELETE /api/v1/p2p/peers/{id}` |
 | `get_p2p_manifest(file_id)` | `GET /api/v1/files/{id}/p2p` |
-| `get_share_p2p_manifest(token)` | `GET /api/v1/shares/{token}/p2p` |
+| `get_share_p2p_manifest(token, password=None)` | `GET /api/v1/shares/{token}/p2p` |
 | `p2p_download(file_id, destination, ...)` | 直连 peer + 服务器回退 |
-| `p2p_download_share(token, destination, ...)` | 分享 P2P + 服务器回退 |
+| `p2p_download_share(token, destination, ..., password=None)` | 分享 P2P + 服务器回退 |
 
 `PeerNode(cache_dir=..., max_cache_bytes=...)` 会在超限时按 mtime 淘汰最久未使用的缓存（至少保留当前写入文件）。`PeerNode(enable_nat=True)` 会尝试 UPnP/NAT-PMP 自动映射 TCP 端口；需要非回环 `listen_host`，失败时启动报错，建议同时配置 `public_endpoint` 或端口映射。`python -m png123.peer` 提供常驻节点 CLI。
 

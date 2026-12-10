@@ -176,6 +176,7 @@ class Share:
     download_count: int
     created_at: datetime | None
     active: bool
+    password_protected: bool = False
     expires_at: datetime | None = None
     revoked_at: datetime | None = None
 
@@ -189,6 +190,7 @@ class Share:
             download_count=_int(data.get("download_count")),
             created_at=_dt(data.get("created_at")),
             active=_bool(data.get("active")),
+            password_protected=_bool(data.get("password_protected")),
             expires_at=_dt(data.get("expires_at")),
             revoked_at=_dt(data.get("revoked_at")),
         )

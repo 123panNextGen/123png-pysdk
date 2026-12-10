@@ -127,7 +127,8 @@ class _Control:
     def get_p2p_manifest(self, _file_id: Any) -> P2PManifest:
         return self.manifest
 
-    def get_share_p2p_manifest(self, _token: str) -> P2PManifest:
+    def get_share_p2p_manifest(self, _token: str, *, password: str | None = None) -> P2PManifest:
+        self.seen_password = password
         return self.manifest
 
     def _request(self, _method: str, _path: str, **kwargs: Any) -> Any:
@@ -145,7 +146,10 @@ class _Control:
         Path(destination).write_bytes(self.content)
         return True
 
-    def download_share_to(self, _token: str, destination: Path) -> bool:
+    def download_share_to(
+        self, _token: str, destination: Path, *, password: str | None = None
+    ) -> bool:
+        self.seen_password = password
         Path(destination).write_bytes(self.content)
         return True
 
@@ -224,6 +228,7 @@ def test_peer_serves_encrypted_verified_chunk(
         "file-id",
         destination,
         share_token=None,
+        share_password=None,
         allow_private_peers=True,
         max_parallel=2,
         chunk_retries=0,
@@ -257,6 +262,7 @@ def test_download_falls_back_to_server(tmp_path: Path) -> None:
         "file-id",
         destination,
         share_token=None,
+        share_password=None,
         allow_private_peers=True,
         max_parallel=2,
         chunk_retries=0,
@@ -308,6 +314,7 @@ def test_peer_rejects_wrong_expected_chunk(
             "file-id",
             tmp_path / "never-written.bin",
             share_token=None,
+            share_password=None,
             allow_private_peers=True,
             max_parallel=1,
             chunk_retries=0,
@@ -337,6 +344,7 @@ def test_download_falls_back_when_p2p_disabled(tmp_path: Path) -> None:
         "file-id",
         destination,
         share_token=None,
+        share_password=None,
         allow_private_peers=False,
         max_parallel=1,
         chunk_retries=0,
@@ -374,6 +382,7 @@ def test_download_resumes_completed_chunks(tmp_path: Path) -> None:
         "file-id",
         destination,
         share_token=None,
+        share_password=None,
         allow_private_peers=True,
         max_parallel=2,
         chunk_retries=0,
@@ -401,11 +410,13 @@ def test_share_fallback_uses_one_server_request(tmp_path: Path) -> None:
         peers=[],
     )
     destination = tmp_path / "share.bin"
+    control = _Control(manifest, content)
     result = download_p2p(
-        cast(Any, _Control(manifest, content)),
+        cast(Any, control),
         None,
         destination,
         share_token="shr_token",
+        share_password="secret123",
         allow_private_peers=True,
         max_parallel=2,
         chunk_retries=0,
@@ -415,6 +426,7 @@ def test_share_fallback_uses_one_server_request(tmp_path: Path) -> None:
     )
     assert destination.read_bytes() == content
     assert result.bytes_from_server == len(content)
+    assert control.seen_password == "secret123"
 
 
 def test_peer_cache_eviction(tmp_path: Path) -> None:
@@ -531,6 +543,7 @@ def test_download_refreshes_expired_ticket(
         "file-id",
         destination,
         share_token=None,
+        share_password=None,
         allow_private_peers=True,
         max_parallel=1,
         chunk_retries=1,

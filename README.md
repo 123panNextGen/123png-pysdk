@@ -168,6 +168,7 @@ result = client.p2p_download_share(
     share.token,
     "shared.pdf",
     allow_private_peers=True,
+    password="s3cret-pass",  # 仅密码保护的分享需要
 )
 ```
 
@@ -244,6 +245,11 @@ share = client.create_share(file.id, expires_in_seconds=3600, max_downloads=10)
 print(share.token)  # 只返回一次，请安全保存
 print(client.download_share(share.token))
 client.revoke_share(share.id)
+
+# 可选密码保护；密码只通过 X-Share-Password 请求头传输
+protected = client.create_share(file.id, password="s3cret-pass")
+print(protected.share.password_protected)
+print(client.download_share(protected.token, password="s3cret-pass"))
 
 created = client.create_api_key(
     "ci",

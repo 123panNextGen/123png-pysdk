@@ -300,3 +300,53 @@ async def test_async_p2p_control_methods() -> None:
         manifest = await client.get_p2p_manifest(FILE_ID)
         assert manifest.chunk_count == 2
         await client.delete_peer(peer_id)
+
+
+async def test_async_share_password() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == f"/api/v1/files/{FILE_ID}/shares":
+            assert json.loads(request.content)["password"] == "secret123"
+            return json_response(
+                request,
+                status=201,
+                payload={
+                    "share": {
+                        "id": "55555555-5555-4555-8555-555555555555",
+                        "file_id": str(FILE_ID),
+                        "token_prefix": "shr_ab",
+                        "max_downloads": 1,
+                        "download_count": 0,
+                        "password_protected": True,
+                        "created_at": "2026-01-02T03:04:05Z",
+                        "active": True,
+                    },
+                    "token": "shr_token",
+                    "url": "/api/v1/shares/shr_token/content",
+                },
+            )
+        if request.url.path == "/api/v1/shares/shr_token/content":
+            assert request.headers.get("X-Share-Password") == "secret123"
+            return httpx.Response(200, content=b"protected", request=request)
+        if request.url.path == "/api/v1/shares/shr_token/p2p":
+            assert request.headers.get("X-Share-Password") == "secret123"
+            return json_response(
+                request,
+                payload={
+                    "file_id": str(FILE_ID),
+                    "hash": "a" * 64,
+                    "size": 9,
+                    "chunk_size": 4,
+                    "chunk_count": 3,
+                    "chunk_hashes": ["b" * 64, "c" * 64, "d" * 64],
+                    "manifest_etag": "e" * 64,
+                    "peers": [],
+                },
+            )
+        return json_response(request, status=404)
+
+    async with async_client(handler) as client:
+        created = await client.create_share(FILE_ID, password="secret123")
+        assert created.share.password_protected
+        assert await client.download_share(created.token, password="secret123") == b"protected"
+        manifest = await client.get_share_p2p_manifest(created.token, password="secret123")
+        assert manifest.chunk_count == 3

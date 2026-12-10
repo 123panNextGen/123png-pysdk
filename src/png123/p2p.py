@@ -683,15 +683,22 @@ def _fetch_peer_chunk(
 
 
 def _fetch_server_chunk(
-    client: Client, file_id: str | None, share_token: str | None, start: int, length: int
+    client: Client,
+    file_id: str | None,
+    share_token: str | None,
+    start: int,
+    length: int,
+    *,
+    share_password: str | None = None,
 ) -> bytes:
+    headers = {"Range": f"bytes={start}-{start + length - 1}"}
     if share_token is not None:
         path = f"api/v1/shares/{quote(share_token, safe='')}/content"
+        if share_password is not None:
+            headers["X-Share-Password"] = share_password
     else:
         path = f"api/v1/files/{file_id}/content"
-    response = client._request(
-        "GET", path, headers={"Range": f"bytes={start}-{start + length - 1}"}
-    )
+    response = client._request("GET", path, headers=headers)
     data = response.content
     if len(data) != length:
         if response.status_code == 200 and len(data) >= start + length:
@@ -701,10 +708,12 @@ def _fetch_server_chunk(
     return data
 
 
-def _download_share_whole(client: Client, token: str, target: Path, size: int) -> P2PDownloadResult:
+def _download_share_whole(
+    client: Client, token: str, target: Path, size: int, *, password: str | None = None
+) -> P2PDownloadResult:
     """Fallback a share in one request so the download counter advances once."""
     target.parent.mkdir(parents=True, exist_ok=True)
-    _ = client.download_share_to(token, target)
+    _ = client.download_share_to(token, target, password=password)
     actual = target.stat().st_size
     if actual != size:
         raise P2PError("share fallback returned an unexpected size")
@@ -786,6 +795,7 @@ def download_p2p(
     destination: str | Path,
     *,
     share_token: str | None,
+    share_password: str | None,
     allow_private_peers: bool,
     max_parallel: int,
     chunk_retries: int,
@@ -798,7 +808,7 @@ def download_p2p(
         raise ValueError("file_id or share_token is required")
     try:
         manifest = (
-            client.get_share_p2p_manifest(share_token)
+            client.get_share_p2p_manifest(share_token, password=share_password)
             if share_token is not None
             else client.get_p2p_manifest(cast(str | UUID, file_id))
         )
@@ -807,7 +817,7 @@ def download_p2p(
             target = Path(destination).expanduser()
             target.parent.mkdir(parents=True, exist_ok=True)
             if share_token is not None:
-                _ = client.download_share_to(share_token, target)
+                _ = client.download_share_to(share_token, target, password=share_password)
             else:
                 _ = client.download_file_to(cast(str | UUID, file_id), target)
             size = target.stat().st_size
@@ -826,6 +836,7 @@ def download_p2p(
         file_id,
         destination,
         share_token=share_token,
+        share_password=share_password,
         manifest=manifest,
         allow_private_peers=allow_private_peers,
         max_parallel=max_parallel,
@@ -842,6 +853,7 @@ def download_p2p_manifest(
     destination: str | Path,
     *,
     share_token: str | None,
+    share_password: str | None,
     manifest: P2PManifest,
     allow_private_peers: bool,
     max_parallel: int,
@@ -907,7 +919,9 @@ def download_p2p_manifest(
     if not routes and not fallback:
         raise P2PError("no reachable P2P peers and fallback is disabled")
     if share_token is not None and not routes:
-        return _download_share_whole(client, share_token, target, manifest.size)
+        return _download_share_whole(
+            client, share_token, target, manifest.size, password=share_password
+        )
     if routes:
         nearest = min(
             (route.expires_at.timestamp() for route in routes if route.expires_at is not None),
@@ -975,7 +989,12 @@ def download_p2p_manifest(
         if not fallback:
             raise P2PError(f"chunk {index} failed: {last_error}")
         data = _fetch_server_chunk(
-            client, str(file_id) if file_id else None, share_token, offset, length
+            client,
+            str(file_id) if file_id else None,
+            share_token,
+            offset,
+            length,
+            share_password=share_password,
         )
         if hashlib.sha256(data).digest() != expected:
             raise P2PIntegrityError(f"server fallback chunk {index} checksum mismatch")
@@ -1008,14 +1027,18 @@ def download_p2p_manifest(
         if share_token is not None and fallback:
             temp.unlink(missing_ok=True)
             state_path.unlink(missing_ok=True)
-            return _download_share_whole(client, share_token, target, manifest.size)
+            return _download_share_whole(
+                client, share_token, target, manifest.size, password=share_password
+            )
         raise
     os.close(fd)
     if _sha256_file(temp) != manifest.hash:
         temp.unlink(missing_ok=True)
         state_path.unlink(missing_ok=True)
         if share_token is not None and fallback:
-            return _download_share_whole(client, share_token, target, manifest.size)
+            return _download_share_whole(
+                client, share_token, target, manifest.size, password=share_password
+            )
         raise P2PIntegrityError("assembled file checksum mismatch")
     os.replace(temp, target)
     os.chmod(target, 0o600)
